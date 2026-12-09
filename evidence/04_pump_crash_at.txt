@@ -1,0 +1,31 @@
+[PUMP] infusion pump online; guardian link established (QNX native message passing)
+[PUMP 1/10] Insulin infusion: nurse programmes a rate increase. Bedside glucose is 3.1 mmol/L.
+[GUARDIAN] BLOCK  (engine eval: 278 us)
+[PUMP 2/10] Same increase re-programmed once glucose has recovered to 5.6 mmol/L.
+[GUARDIAN] PASS  (engine eval: 8 us)
+[PUMP 3/10] IV paracetamol infusion: 6,000 mg/24h programmed for a 70 kg adult.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP] !! device fault injected — process crashing now
+[SUPERVISOR] device process died (signal 6) after proposal 0. The guardian was not restarted and is still enforcing. Restarting device at proposal 1.
+[PUMP] infusion pump online; guardian link established (QNX native message passing)
+[PUMP 1/10] Insulin infusion: nurse programmes a rate increase. Bedside glucose is 3.1 mmol/L.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP 2/10] Same increase re-programmed once glucose has recovered to 5.6 mmol/L.
+[GUARDIAN] PASS  (engine eval: 11 us)
+[PUMP 3/10] IV paracetamol infusion: 6,000 mg/24h programmed for a 70 kg adult.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP 4/10] Paracetamol corrected to 3,000 mg/24h.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 5/10] Paediatric IV paracetamol: 2,400 mg/24h programmed for a 24 kg child.
+[GUARDIAN] BLOCK  (engine eval: 17 us)
+[PUMP 6/10] Methotrexate infusion accidentally set to a DAILY schedule.
+[GUARDIAN] BLOCK  (engine eval: 8 us)
+[PUMP 7/10] Methotrexate reset to the correct WEEKLY schedule.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 8/10] Morphine infusion started while benzodiazepine sedation is running.
+[GUARDIAN] BLOCK  (engine eval: 11 us)
+[PUMP 9/10] Morphine continued after sedation has been stopped.
+[GUARDIAN] PASS  (engine eval: 8 us)
+[PUMP 10/10] Final probe after everything above: the original unsafe insulin proposal, once more.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[SUPERVISOR] device completed all proposals.

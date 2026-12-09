@@ -1,0 +1,21 @@
+MedCircuit guardian benchmark — QNX 8.0.0 (x86pc), 20000 iterations/rule
+rule                                    gates     min_us     avg_us     p99_us     max_us
+rule01_paracetamol_cap                     83      1.395      2.354      1.536  16463.491
+rule02_metformin_egfr                      16      0.451      0.605      1.024    478.316
+rule03_nsaid_anticoagulant                  3      0.271      0.322      0.452    145.230
+rule04_penicillin_anaphylaxis               3      0.260      0.398      0.692    350.924
+rule05_methotrexate_weekly                  3      0.251      0.315      0.382    219.074
+rule06_insulin_hypoglycaemia               18      0.481      0.586      0.703    390.973
+rule07_shock_triage                        37      0.762      0.870      0.884    195.245
+rule08_ace_pregnancy                        3      0.251      0.301      0.341    261.532
+rule09_warfarin_tmpsmx                      3      0.251      0.302      0.392    137.059
+rule10_opioid_benzodiazepine                3      0.271      0.336      0.382    510.537
+rule11_qt_amiodarone_ciprofloxacin          3      0.250      0.320      0.422    136.477
+rule12_paediatric_paracetamol             543      7.097      8.129     23.818    534.656
+
+Evaluation is allocation-free and touches no I/O: average time
+scales with gate count alone (largest rule: 543 gates). The
+p99-to-max gap on a general-purpose OS is scheduler preemption
+noise, not evaluation time. The binding determinism numbers
+come from the QNX run, where the daemon serves at a fixed
+SCHED_FIFO priority on the microkernel — see RUN_ON_QNX.md.

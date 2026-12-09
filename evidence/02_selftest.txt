@@ -1,0 +1,60 @@
+MedCircuit guardian self-test — native engine on QNX 8.0.0 (x86pc)
+12 rules, 718 gates total; decision log: /tmp/decision_log.jsonl
+
+  [PASS] rule01_paracetamol_cap — 4000mg, 70kg, no liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 4001mg, 70kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 2000mg, 45kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2001mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 49kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 50kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2000mg, 80kg, liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 3000mg, 80kg, liver risk: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — dose 99999 saturates -> BLOCK: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 30: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 29: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 0: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 127: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 500 saturates to 127 -> PASS: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — nsaid + anticoagulant: got BLOCK, want BLOCK
+  [PASS] rule03_nsaid_anticoagulant — nsaid alone: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — anticoagulant alone: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — penicillin + anaphylaxis: got BLOCK, want BLOCK
+  [PASS] rule04_penicillin_anaphylaxis — penicillin, no allergy: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — non-penicillin + allergy flag: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — methotrexate daily: got BLOCK, want BLOCK
+  [PASS] rule05_methotrexate_weekly — methotrexate weekly: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — other drug daily: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.9: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.8: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 0.0: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 12.0: got PASS, want PASS
+  [PASS] rule07_shock_triage — 89/121: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 90/121: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 89/120: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 84/132: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 118/88: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule08_ace_pregnancy — ACEi + pregnant: got BLOCK, want BLOCK
+  [PASS] rule08_ace_pregnancy — ACEi, not pregnant: got PASS, want PASS
+  [PASS] rule08_ace_pregnancy — other drug + pregnant: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx + warfarin: got BLOCK, want BLOCK
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx alone: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — warfarin alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — opioid + benzo: got BLOCK, want BLOCK
+  [PASS] rule10_opioid_benzodiazepine — opioid alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — benzo alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone + cipro: got BLOCK, want BLOCK
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — cipro alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone alone: got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1200mg, 24kg (band cap 1200): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1201mg, 24kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 1500mg, 25kg (band cap 1500): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1501mg, 25kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 2700mg, 45kg (band cap 2700): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 2701mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 3000mg, 60kg (ceiling): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 3001mg, 60kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 0mg, 4kg (under 5kg, zero dose): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 100mg, 4kg (under 5kg refused): got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 900mg, 15kg (band cap 900): got PASS, want PASS
+
+ALL GUARDIAN BOUNDARY TESTS PASSED (55/55 cases)

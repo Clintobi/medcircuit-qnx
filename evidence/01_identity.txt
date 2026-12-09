@@ -1,0 +1,3 @@
+--- evidence 1: QNX identity ---
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+{"engine":"medcircuit-guardian-c","version":"1.0.0","mode":"qnx","platform":"QNX 8.0.0 (x86pc)","rules":12,"total_gates":718,"log_path":"decision_log.jsonl"}
