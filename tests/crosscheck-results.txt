@@ -1,0 +1,29 @@
+rule01_paracetamol_cap: artefact vectors 290/290 ok
+rule01_paracetamol_cap: sweep 197456/197456 ok (dose-full x boundary weights + 50k random)
+rule02_metformin_egfr: artefact vectors 81/81 ok
+rule02_metformin_egfr: sweep 128/128 ok (exhaustive)
+rule03_nsaid_anticoagulant: artefact vectors 4/4 ok
+rule03_nsaid_anticoagulant: sweep 4/4 ok (exhaustive)
+rule04_penicillin_anaphylaxis: artefact vectors 4/4 ok
+rule04_penicillin_anaphylaxis: sweep 4/4 ok (exhaustive)
+rule05_methotrexate_weekly: artefact vectors 4/4 ok
+rule05_methotrexate_weekly: sweep 4/4 ok (exhaustive)
+rule06_insulin_hypoglycaemia: artefact vectors 157/157 ok
+rule06_insulin_hypoglycaemia: sweep 256/256 ok (exhaustive)
+rule07_shock_triage: artefact vectors 280/280 ok
+rule07_shock_triage: sweep 65536/65536 ok (exhaustive)
+rule08_ace_pregnancy: artefact vectors 4/4 ok
+rule08_ace_pregnancy: sweep 4/4 ok (exhaustive)
+rule09_warfarin_tmpsmx: artefact vectors 4/4 ok
+rule09_warfarin_tmpsmx: sweep 4/4 ok (exhaustive)
+rule10_opioid_benzodiazepine: artefact vectors 4/4 ok
+rule10_opioid_benzodiazepine: sweep 4/4 ok (exhaustive)
+rule11_qt_amiodarone_ciprofloxacin: artefact vectors 4/4 ok
+rule11_qt_amiodarone_ciprofloxacin: sweep 4/4 ok (exhaustive)
+rule12_paediatric_paracetamol: artefact vectors 387/387 ok
+rule12_paediatric_paracetamol: sweep 213840/213840 ok (dose-full x boundary weights + 50k random)
+native selftest: ok
+python guardian suite (baseline): ok
+
+TOTAL vectors checked against the C engine: 478,467
+RESULT: ALL EQUIVALENCE CHECKS PASSED
