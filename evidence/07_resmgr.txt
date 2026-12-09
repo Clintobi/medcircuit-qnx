@@ -1,0 +1,59 @@
+--- evidence 8: guardian as QNX resource manager at /dev/medcircuit ---
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+$ medcircuit_guardian --log /tmp/resmgr_decision_log.jsonl --rt-prio 20 serve-resmgr &
+
+$ ls -l /dev/medcircuit
+crw-rw-rw-  1 root root 0,   1 2026-12-09 02:44 /dev/medcircuit
+
+--- pump proposals through /dev/medcircuit (medcircuit_pump --resmgr) ---
+[PUMP] infusion pump online; guardian link established (/dev/medcircuit resource manager)
+[PUMP 1/10] Insulin infusion: nurse programmes a rate increase. Bedside glucose is 3.1 mmol/L.
+[GUARDIAN] BLOCK  (engine eval: 213 us)
+[PUMP 2/10] Same increase re-programmed once glucose has recovered to 5.6 mmol/L.
+[GUARDIAN] PASS  (engine eval: 8 us)
+[PUMP 3/10] IV paracetamol infusion: 6,000 mg/24h programmed for a 70 kg adult.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP 4/10] Paracetamol corrected to 3,000 mg/24h.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 5/10] Paediatric IV paracetamol: 2,400 mg/24h programmed for a 24 kg child.
+[GUARDIAN] BLOCK  (engine eval: 18 us)
+[PUMP 6/10] Methotrexate infusion accidentally set to a DAILY schedule.
+[GUARDIAN] BLOCK  (engine eval: 7 us)
+[PUMP 7/10] Methotrexate reset to the correct WEEKLY schedule.
+[GUARDIAN] PASS  (engine eval: 7 us)
+[PUMP 8/10] Morphine infusion started while benzodiazepine sedation is running.
+[GUARDIAN] BLOCK  (engine eval: 8 us)
+[PUMP 9/10] Morphine continued after sedation has been stopped.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 10/10] Final probe after everything above: the original unsafe insulin proposal, once more.
+[GUARDIAN] BLOCK  (engine eval: 8 us)
+pump exit status: 0
+
+--- a second client style: a shell holding /dev/medcircuit open ---
+shell client sends: check rule02_metformin_egfr egfr=29
+{"rule":"rule02_metformin_egfr","title":"Metformin block — contraindicated when eGFR < 30","mode":"qnx","circuit_output":0,"verdict":"BLOCK","inputs_human":{"egfr":29},"inputs_stored":{"egfr":29},"saturated":[],"encoded_input":"0x1d","gates":16,"latency_us":22}
+shell client sends: check rule02_metformin_egfr egfr=30
+{"rule":"rule02_metformin_egfr","title":"Metformin block — contraindicated when eGFR < 30","mode":"qnx","circuit_output":1,"verdict":"PASS","inputs_human":{"egfr":30},"inputs_stored":{"egfr":30},"saturated":[],"encoded_input":"0x1e","gates":16,"latency_us":121}
+
+--- a second pump process connects after the first has exited ---
+[PUMP] infusion pump online; guardian link established (/dev/medcircuit resource manager)
+[PUMP 10/10] Final probe after everything above: the original unsafe insulin proposal, once more.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+pump exit status: 0
+
+--- decision log lines written by the resmgr path (/tmp/resmgr_decision_log.jsonl) ---
+13 /tmp/resmgr_decision_log.jsonl
+{"ts":"2026-12-09T02:44:48.853Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","circuit_output":0,"verdict":"BLOCK","latency_ms":0.213}
+{"ts":"2026-12-09T02:44:49.207Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":5.6},"inputs_stored":{"glucose_tenths":56},"saturated":[],"encoded_input":"0x38","circuit_output":1,"verdict":"PASS","latency_ms":0.009}
+{"ts":"2026-12-09T02:44:49.547Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":6000,"weight_kg":70,"liver_risk":0},"inputs_stored":{"dose_mg_24h":6000,"weight_kg":70,"liver_risk":0},"saturated":[],"encoded_input":"0x70d708","circuit_output":0,"verdict":"BLOCK","latency_ms":0.009}
+{"ts":"2026-12-09T02:44:49.919Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":3000,"weight_kg":70,"liver_risk":0},"inputs_stored":{"dose_mg_24h":3000,"weight_kg":70,"liver_risk":0},"saturated":[],"encoded_input":"0xb8cb08","circuit_output":1,"verdict":"PASS","latency_ms":0.009}
+{"ts":"2026-12-09T02:44:50.281Z","mode":"qnx","action":null,"rule":"rule12_paediatric_paracetamol","rule_title":"Paediatric paracetamol cap — 60 mg/kg/24h, weight-banded","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":2400,"weight_kg":24},"inputs_stored":{"dose_mg_24h":2400,"weight_kg":24},"saturated":[],"encoded_input":"0x600903","circuit_output":0,"verdict":"BLOCK","latency_ms":0.018}
+{"ts":"2026-12-09T02:44:50.623Z","mode":"qnx","action":null,"rule":"rule05_methotrexate_weekly","rule_title":"Methotrexate daily-dosing block — weekly only","circuit_id":null,"processor":null,"inputs_human":{"methotrexate":1,"schedule_daily":1},"inputs_stored":{"methotrexate":1,"schedule_daily":1},"saturated":[],"encoded_input":"0x03","circuit_output":0,"verdict":"BLOCK","latency_ms":0.008}
+{"ts":"2026-12-09T02:44:50.969Z","mode":"qnx","action":null,"rule":"rule05_methotrexate_weekly","rule_title":"Methotrexate daily-dosing block — weekly only","circuit_id":null,"processor":null,"inputs_human":{"methotrexate":1,"schedule_daily":0},"inputs_stored":{"methotrexate":1,"schedule_daily":0},"saturated":[],"encoded_input":"0x01","circuit_output":1,"verdict":"PASS","latency_ms":0.008}
+{"ts":"2026-12-09T02:44:51.308Z","mode":"qnx","action":null,"rule":"rule10_opioid_benzodiazepine","rule_title":"Opioid + benzodiazepine co-prescription block","circuit_id":null,"processor":null,"inputs_human":{"opioid_prescribed":1,"benzodiazepine_prescribed":1},"inputs_stored":{"opioid_prescribed":1,"benzodiazepine_prescribed":1},"saturated":[],"encoded_input":"0x03","circuit_output":0,"verdict":"BLOCK","latency_ms":0.008}
+{"ts":"2026-12-09T02:44:51.664Z","mode":"qnx","action":null,"rule":"rule10_opioid_benzodiazepine","rule_title":"Opioid + benzodiazepine co-prescription block","circuit_id":null,"processor":null,"inputs_human":{"opioid_prescribed":1,"benzodiazepine_prescribed":0},"inputs_stored":{"opioid_prescribed":1,"benzodiazepine_prescribed":0},"saturated":[],"encoded_input":"0x01","circuit_output":1,"verdict":"PASS","latency_ms":0.010}
+{"ts":"2026-12-09T02:44:52.010Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","circuit_output":0,"verdict":"BLOCK","latency_ms":0.008}
+{"ts":"2026-12-09T02:44:52.401Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":29},"inputs_stored":{"egfr":29},"saturated":[],"encoded_input":"0x1d","circuit_output":0,"verdict":"BLOCK","latency_ms":0.022}
+{"ts":"2026-12-09T02:44:52.541Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":30},"inputs_stored":{"egfr":30},"saturated":[],"encoded_input":"0x1e","circuit_output":1,"verdict":"PASS","latency_ms":0.121}
+{"ts":"2026-12-09T02:44:52.699Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","circuit_output":0,"verdict":"BLOCK","latency_ms":0.010}
