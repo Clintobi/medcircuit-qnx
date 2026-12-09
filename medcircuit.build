@@ -1,0 +1,33 @@
+# medcircuit.build — QNX 8.0 image buildfile (mkifs) snippet.
+#
+# Add these lines to the buildfile of the QNX SDP 8.0 x86_64 QEMU
+# reference image (see RUN_ON_QNX.md), or use them as the spec for
+# copying the binaries into a running image. Paths on the left are the
+# locations inside the QNX image; paths on the right are host paths
+# relative to this repository's qnx/ directory after `make qnx`.
+#
+# The guardian is the safety process: it must be present and startable
+# independently of any device or UI process. The decision log lives on
+# a writable filesystem in a product image; for the QEMU demo the
+# daemon is started with --log pointing at a writable path.
+
+[perms=0755 uid=0 gid=0] /usr/local/bin/medcircuit_guardian = build/x86_64/medcircuit_guardian
+[perms=0755 uid=0 gid=0] /usr/local/bin/medcircuit_pump = build/x86_64/medcircuit_pump
+[perms=0755 uid=0 gid=0] /usr/local/bin/run_demo.sh = run_demo.sh
+
+# Demo working directory for the decision log (on the QEMU reference
+# image, /tmp is writable; a product image would use a dedicated
+# data partition with its own retention policy):
+#   medcircuit_guardian --log /tmp/decision_log.jsonl serve-native &
+#   medcircuit_pump --supervise --crash-at 3
+#
+# Notes for a product image (not required for the hackathon demo):
+# - Start the guardian from the system startup script BEFORE any device
+#   process, at a fixed real-time priority:
+#       on -p 20 medcircuit_guardian --log /data/decision_log.jsonl serve-native
+# - Supervise device processes with the QNX High Availability Manager
+#   (ham) or a watchdog; the demo's --supervise flag shows the same
+#   restart contract in miniature.
+# - A security policy (secpol) confining the guardian to its channel
+#   and log file is the natural hardening step; the demo does not
+#   depend on it and does not claim it.

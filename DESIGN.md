@@ -1,0 +1,92 @@
+# Design — MedCircuit Guardian as an embedded safety monitor on QNX
+
+## The repositioning
+
+The first design was "the guardian service, ported to QNX" — a server
+that happens to run on a new OS. This design starts from what QNX *is*:
+the safety-critical embedded RTOS inside medical devices, cars and
+robots, where the software architecture is separate processes on a
+microkernel, communicating by message passing, with hard real-time
+behaviour. The entry is therefore built as a **device safety
+component**:
+
+- A medical device (here, a simulated infusion pump) proposes dose and
+  schedule changes from its own process.
+- The guardian — the verified clinical rule engine — lives in its own
+  process and must approve every proposal before it takes effect.
+- The two talk over QNX native message passing. The guardian holds no
+  per-client state, so a device fault cannot corrupt or wedge it.
+- The clinician UI is an observer on the network, not part of the
+  safety path.
+
+The clinical content is unchanged: the same 12 clinician-reviewed
+rules, the same compiled circuits, the same verification evidence. What
+changed is the embodiment — from "service" to "safety component in a
+device" — because that is the shape QNX systems actually take, and the
+shape the hackathon's criteria reward.
+
+## Judging-criteria map (Devpost Official Rules §6)
+
+Stage 2 criteria are equally weighted; there is also a judged bonus for
+"Best use of QNX-specific Technologies", whose listed features include
+native message passing, resource managers, microkernel architecture,
+real-time services and security policies.
+
+| Criterion | Design answer | Evidence produced |
+|---|---|---|
+| Technological Implementation | Native C99 engine compiled with qcc for QNX 8.0; guardian as its own process serving QNX native message passing (`name_attach`/`MsgReceive`/`MsgReply` server, `name_open`/`MsgSend` client); SCHED_FIFO priority option; mkifs buildfile for image integration | Repo builds for QNX from the Makefile's `qnx` target; demo runs on the QEMU target; code paths are in `guardian.c`/`pump.c` under `__QNX__` |
+| Design | A clinician-readable story on screen: device proposes → guardian answers → log grows. The stock clinician UI runs against the daemon unchanged, badge showing mode `qnx` | Demo video sequence; UI screenshots |
+| Potential Impact | Medication errors are a leading cause of preventable patient harm; infusion devices are exactly where dose errors reach the patient. A verified, offline, on-device veto is deployable where cloud checks are not (wards with poor connectivity, low-resource settings) | The scenario set is drawn from real high-alert medication classes: insulin, opioids, methotrexate, paracetamol |
+| Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. AI-era framing: apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/` |
+| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; image/boot integration via mkifs snippet ✓. Resource managers and secpol: **not claimed** — the guardian uses name-based message passing (the right tool for a two-process safety channel); a `/dev` resource-manager front-end and a secpol confinement policy are named as productisation steps, not implemented features | `serve-native` mode; crash tests in `pump.c`; `bench` output; `medcircuit.build` |
+
+## Architecture decisions (and the evidence for each)
+
+1. **C engine, not Python, for the safety process.** QNX's native IPC
+   is a C API; a Python process would need ctypes heroics to call
+   `MsgSend` and would still depend on an interpreter in the target
+   image. The evaluator is small (the netlists are data), so the C
+   port is a few hundred lines — and it is *proven* equivalent to the
+   Python reference on 478,467 test vectors (exhaustive where the
+   input space allows), so the port does not dilute the verification
+   story; it extends it to a third independent implementation.
+2. **Same protocol on both transports.** Requests are one-line text
+   (`check <rule> field=value...`), replies are one-line JSON. On QNX
+   the lines travel in native messages; on a host they travel over
+   TCP. Identical payloads mean the host rehearsal exercises the same
+   logic the QNX run demos — the transport is the only difference, and
+   it is selected at compile time by `__QNX__`.
+3. **Fail-closed.** A proposal proceeds only on an explicit PASS /
+   NOT TRIGGERED verdict. No reply (guardian down, link broken) means
+   no dose change; the pump reports the failure instead of proceeding.
+4. **Saturation, never truncation.** Out-of-range inputs are clamped
+   to the field's bit width and the clamping is reported in the reply
+   and the log — inherited from the reference semantics, because in a
+   safety component a wrapped dose value is a silent killer.
+5. **The log is the audit trail.** Every check appends one JSON line
+   (timestamp, rule, inputs as supplied and as stored, encoding,
+   verdict, evaluation latency) on the device. It survives the device
+   process, the UI, and the network.
+
+## What is implemented vs. what is productisation
+
+Implemented and host-verified now; on-QNX run scripted in
+RUN_ON_QNX.md: the C engine, both transports, the pump scenarios, both
+crash modes with supervisor restart, the benchmark, the UI bridge, the
+buildfile snippet.
+
+Named honestly as *not* implemented: a resource-manager (`/dev/...`)
+interface, a secpol security policy, ham-based supervision (the demo
+supervisor shows the same restart contract in miniature), and any
+hardware target beyond QEMU x86_64.
+
+## The significant update (for the submission form)
+
+MedCircuit's core — the rule compiler, the guardian service and the
+clinician UI — was created between 4 and 7 December 2026, inside the
+hackathon's Submission Period (2 Nov – 15 Dec 2026). The QNX work in
+this directory is a further substantial update inside the same period:
+a new native C implementation of the guardian as an embedded safety
+process, a QNX-native message-passing transport, a simulated medical
+device to exercise it, fault-isolation demonstrations, and a real-time
+benchmark mode. Nothing in the entry predates the Submission Period.
