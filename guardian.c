@@ -28,6 +28,9 @@
  *   medcircuit_guardian [--log PATH] [--rt-prio N] serve-native
  *       (QNX only: the same protocol over QNX native message passing,
  *        registered under the global name "medcircuit/guardian")
+ *   medcircuit_guardian [--log PATH] [--rt-prio N] serve-resmgr
+ *       (QNX only: the same protocol as a QNX resource manager at
+ *        /dev/medcircuit — write one request line, read the verdict)
  *   medcircuit_guardian evalbatch        (stdin: "<rule> <hex>" -> bit)
  *   medcircuit_guardian info
  *
@@ -836,7 +839,14 @@ static void build_logtail_json(char *out, size_t outn, int want)
 /* the safety process — the property the demo's crash test exercises.  */
 
 #ifdef __QNX__
+/* The resource-manager OCB type must be named before the dispatch
+ * headers are included: RESMGR_OCB_T is what the resmgr io-funcs
+ * table passes to the read/write handlers (see serve-resmgr below). */
+struct mc_resmgr_ocb_s;
+#define RESMGR_OCB_T struct mc_resmgr_ocb_s
 #include <sys/dispatch.h>
+#include <sys/iofunc.h>
+#include <sys/stat.h>
 
 static int mode_serve_native(int rt_prio)
 {
@@ -906,12 +916,227 @@ static int mode_serve_native(int rt_prio)
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* serve-resmgr: the guardian as a QNX resource manager.               */
+/*                                                                     */
+/* The same guardian, fronted the way QNX software conventionally      */
+/* exposes a service: as a path in the filesystem namespace.           */
+/* resmgr_attach() publishes /dev/medcircuit; any process — including  */
+/* one that cannot link the message-passing client code, or a shell    */
+/* script — can use the guardian with plain open/write/read:           */
+/*                                                                     */
+/*   fd = open("/dev/medcircuit", O_RDWR);                             */
+/*   write(fd, req, req_len);   (req = "check rule06_... glucose_tenths=3.1\n") */
+/*   read(fd, buf, sizeof buf);   -> the verdict, one JSON line        */
+/*                                                                     */
+/* Protocol (per open file description; state lives in the OCB):       */
+/*   - One write() carries exactly one complete request line — the     */
+/*     same line protocol as the TCP and native transports             */
+/*     (check / checkq / info / ping / logtail). A trailing newline    */
+/*     is optional. The write is consumed in full; the verdict is      */
+/*     computed (and, for "check", logged) before write() returns.     */
+/*   - The following read() returns the verdict as one line ending     */
+/*     in '\n', in as many read() calls as the caller's buffer needs;  */
+/*     once it is fully consumed, further reads return 0 (EOF) until   */
+/*     the next write(). A read() before any write() returns EOF.      */
+/*   - A new write() replaces an unread verdict.                       */
+/*   - Sequential clients are independent: each open() gets its own    */
+/*     OCB and its own pending verdict. The dispatch loop is single-   */
+/*     threaded, so requests are evaluated strictly one at a time —    */
+/*     the same determinism argument as the other transports.          */
+/*   - Offset (pread/pwrite) access is rejected: position has no       */
+/*     meaning on a request/response channel.                          */
+/*                                                                     */
+/* This is a front-end only: it calls the same handle_check() /        */
+/* render_info() path as every other transport, so the verdicts and    */
+/* the decision log are identical by construction.                     */
+
+struct mc_resmgr_ocb_s {
+    iofunc_ocb_t hdr;                 /* must be first (iofunc OCB)   */
+    char    reply[MC_LINE_MAX + 2];   /* verdict line + '\n' + NUL    */
+    size_t  reply_len;                /* bytes valid, incl. '\n'      */
+    size_t  reply_off;                /* sequential-read position     */
+    int     reply_ready;              /* a verdict is pending         */
+};
+typedef struct mc_resmgr_ocb_s mc_resmgr_ocb_t;
+
+static iofunc_ocb_t *mc_ocb_calloc(resmgr_context_t *ctp, iofunc_attr_t *attr)
+{
+    (void)ctp;
+    (void)attr;
+    return (iofunc_ocb_t *)calloc(1, sizeof(mc_resmgr_ocb_t));
+}
+
+static void mc_ocb_free(iofunc_ocb_t *ocb)
+{
+    free(ocb);
+}
+
+static iofunc_funcs_t mc_ocb_funcs = {
+    _IOFUNC_NFUNCS,
+    mc_ocb_calloc,
+    mc_ocb_free,
+    NULL, NULL, NULL  /* attr locking: iofunc defaults */
+};
+
+/* Run one request line through the same verb dispatch the native
+ * transport uses; the reply (no trailing newline) lands in reply[]. */
+static void resmgr_dispatch_line(char *line, char *reply, size_t replyn)
+{
+    char *tokens[40];
+    int ntok = split_tokens(line, tokens, 40);
+
+    if (ntok == 0) {
+        snprintf(reply, replyn, "{\"error\":\"empty request\"}");
+    } else if (strcmp(tokens[0], "ping") == 0) {
+        snprintf(reply, replyn, "{\"pong\":true}");
+    } else if (strcmp(tokens[0], "info") == 0) {
+        render_info(reply, replyn);
+    } else if (strcmp(tokens[0], "check") == 0 ||
+               strcmp(tokens[0], "checkq") == 0) {
+        handle_check(tokens + 1, ntok - 1, tokens[0][5] == '\0',
+                     reply, replyn);
+    } else if (strcmp(tokens[0], "logtail") == 0) {
+        build_logtail_json(reply, replyn,
+                           ntok > 1 ? atoi(tokens[1]) : 20);
+    } else {
+        snprintf(reply, replyn,
+                 "{\"error\":\"unknown verb '%s'\"}", tokens[0]);
+    }
+}
+
+static int mc_io_write(resmgr_context_t *ctp, io_write_t *msg,
+                       mc_resmgr_ocb_t *ocb)
+{
+    int status, nonblock = 0;
+    char line[MC_LINE_MAX];
+    int nbytes;
+
+    if ((status = iofunc_write_verify(ctp, msg, &ocb->hdr, &nonblock)) != EOK)
+        return status;
+    if (msg->i.xtype == _IO_XTYPE_OFFSET)
+        return EINVAL;  /* position is meaningless on this channel */
+    if (msg->i.nbytes == 0) {
+        _IO_SET_WRITE_NBYTES(ctp, 0);
+        return EOK;
+    }
+    /* The protocol's line cap is MC_LINE_MAX, as on every transport.
+     * A longer write is consumed in full but only its first line's
+     * worth is evaluated — the reply tells the client so if the line
+     * was cut (an over-long request cannot parse as a valid check). */
+    nbytes = (int)msg->i.nbytes;
+    if (nbytes > (int)sizeof line - 1)
+        nbytes = (int)sizeof line - 1;
+    if (resmgr_msgread(ctp, line, (size_t)nbytes, sizeof(msg->i)) == -1)
+        return errno;
+    line[nbytes] = '\0';
+    resmgr_dispatch_line(line, ocb->reply, sizeof ocb->reply - 2);
+    ocb->reply_len = strlen(ocb->reply);
+    ocb->reply[ocb->reply_len++] = '\n';
+    ocb->reply[ocb->reply_len] = '\0';
+    ocb->reply_off = 0;
+    ocb->reply_ready = 1;
+    _IO_SET_WRITE_NBYTES(ctp, (int)msg->i.nbytes);
+    return EOK;
+}
+
+static int mc_io_read(resmgr_context_t *ctp, io_read_t *msg,
+                      mc_resmgr_ocb_t *ocb)
+{
+    int status, nonblock = 0;
+    size_t off, avail, n;
+
+    if ((status = iofunc_read_verify(ctp, msg, &ocb->hdr, &nonblock)) != EOK)
+        return status;
+    if (msg->i.xtype == _IO_XTYPE_OFFSET)
+        return EINVAL;  /* see mc_io_write */
+    if (!ocb->reply_ready || ocb->reply_off >= ocb->reply_len) {
+        _IO_SET_READ_NBYTES(ctp, 0);  /* EOF: no verdict pending */
+        return EOK;
+    }
+    off = ocb->reply_off;
+    avail = ocb->reply_len - off;
+    n = (size_t)msg->i.nbytes < avail ? (size_t)msg->i.nbytes : avail;
+    /* The offset is into the CLIENT's reply buffer, which starts
+     * empty for every read() — hence 0, however far into the verdict
+     * line this particular read() resumes. (The sizeof(msg->i)
+     * offset used with resmgr_msgread() on the write side addresses
+     * the client's SEND message instead, whose data follows its
+     * header; the two are not symmetric.) */
+    if (resmgr_msgwrite(ctp, ocb->reply + off, n, 0) == -1)
+        return errno;
+    ocb->reply_off += n;
+    _IO_SET_READ_NBYTES(ctp, (int)n);
+    return EOK;
+}
+
+static int mode_serve_resmgr(int rt_prio)
+{
+    dispatch_t *dpp;
+    resmgr_attr_t resmgr_attr;
+    resmgr_connect_funcs_t connect_funcs;
+    resmgr_io_funcs_t io_funcs;
+    iofunc_attr_t attr;
+    static iofunc_mount_t mount;
+    dispatch_context_t *ctp;
+
+    apply_rt_prio(rt_prio);
+    dpp = dispatch_create();
+    if (!dpp) {
+        perror("dispatch_create");
+        return 1;
+    }
+    memset(&resmgr_attr, 0, sizeof resmgr_attr);
+    resmgr_attr.nparts_max = 1;
+    resmgr_attr.msg_max_size = MC_LINE_MAX + 2048;
+    iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &connect_funcs,
+                     _RESMGR_IO_NFUNCS, &io_funcs);
+    io_funcs.read = mc_io_read;
+    io_funcs.write = mc_io_write;
+    memset(&mount, 0, sizeof mount);
+    mount.funcs = &mc_ocb_funcs;
+    iofunc_attr_init(&attr, S_IFCHR | 0666, NULL, NULL);
+    attr.mount = &mount;
+    if (resmgr_attach(dpp, &resmgr_attr, "/dev/medcircuit", _FTYPE_ANY, 0,
+                      &connect_funcs, &io_funcs, &attr) == -1) {
+        perror("resmgr_attach(/dev/medcircuit)");
+        return 1;
+    }
+    fprintf(stderr, "medcircuit_guardian serving as resource manager at "
+                    "/dev/medcircuit (log: %s)\n", g_log_path);
+    ctp = dispatch_context_alloc(dpp);
+    if (!ctp) {
+        perror("dispatch_context_alloc");
+        return 1;
+    }
+    for (;;) {
+        if (dispatch_block(ctp) == NULL) {
+            if (errno == EINTR)
+                continue;
+            perror("dispatch_block");
+            return 1;
+        }
+        dispatch_handler(ctp);
+    }
+    return 0;
+}
 #else
 static int mode_serve_native(int rt_prio)
 {
     (void)rt_prio;
     fprintf(stderr, "serve-native is only available in the QNX build "
                     "(it uses QNX native message passing).\n"
+                    "On this host, use 'serve <port>' — the payloads are "
+                    "identical.\n");
+    return 1;
+}
+
+static int mode_serve_resmgr(int rt_prio)
+{
+    (void)rt_prio;
+    fprintf(stderr, "serve-resmgr is only available in the QNX build "
+                    "(it is a QNX resource manager at /dev/medcircuit).\n"
                     "On this host, use 'serve <port>' — the payloads are "
                     "identical.\n");
     return 1;
@@ -930,6 +1155,7 @@ static void usage(FILE *f)
         "  medcircuit_guardian [--log PATH] bench [iterations]\n"
         "  medcircuit_guardian [--log PATH] [--rt-prio N] serve <port>\n"
         "  medcircuit_guardian [--log PATH] [--rt-prio N] serve-native  (QNX only)\n"
+        "  medcircuit_guardian [--log PATH] [--rt-prio N] serve-resmgr  (QNX only)\n"
         "  medcircuit_guardian evalbatch\n"
         "  medcircuit_guardian info\n");
 }
@@ -992,6 +1218,8 @@ int main(int argc, char **argv)
     }
     if (strcmp(mode, "serve-native") == 0)
         return mode_serve_native(rt_prio);
+    if (strcmp(mode, "serve-resmgr") == 0)
+        return mode_serve_resmgr(rt_prio);
     if (strcmp(mode, "info") == 0) {
         char out[1024];
         render_info(out, sizeof out);

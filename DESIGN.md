@@ -38,7 +38,7 @@ real-time services and security policies.
 | Design | A clinician-readable story on screen: device proposes → guardian answers → log grows. The stock clinician UI runs against the daemon unchanged, badge showing mode `qnx` | Demo video sequence; UI screenshots |
 | Potential Impact | Medication errors are a leading cause of preventable patient harm; infusion devices are exactly where dose errors reach the patient. A verified, offline, on-device veto is deployable where cloud checks are not (wards with poor connectivity, low-resource settings) | The scenario set is drawn from real high-alert medication classes: insulin, opioids, methotrexate, paracetamol |
 | Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. AI-era framing: apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/` |
-| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; image/boot integration via mkifs snippet ✓. Resource managers and secpol: **not claimed** — the guardian uses name-based message passing (the right tool for a two-process safety channel); a `/dev` resource-manager front-end and a secpol confinement policy are named as productisation steps, not implemented features | `serve-native` mode; crash tests in `pump.c`; `bench` output; `medcircuit.build` |
+| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; image/boot integration via mkifs snippet ✓; resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. Secpol: **not claimed** — a secpol confinement policy for the guardian is named as a productisation step, not an implemented feature | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build`; resmgr run in `evidence/07_resmgr.txt` |
 
 ## Architecture decisions (and the evidence for each)
 
@@ -50,12 +50,14 @@ real-time services and security policies.
    Python reference on 478,467 test vectors (exhaustive where the
    input space allows), so the port does not dilute the verification
    story; it extends it to a third independent implementation.
-2. **Same protocol on both transports.** Requests are one-line text
+2. **Same protocol on every transport.** Requests are one-line text
    (`check <rule> field=value...`), replies are one-line JSON. On QNX
-   the lines travel in native messages; on a host they travel over
-   TCP. Identical payloads mean the host rehearsal exercises the same
-   logic the QNX run demos — the transport is the only difference, and
-   it is selected at compile time by `__QNX__`.
+   the lines travel in native messages or through the `/dev/medcircuit`
+   resource manager (write the request line, read the verdict line);
+   on a host they travel over TCP. Identical payloads mean the host
+   rehearsal exercises the same logic the QNX run demos — the
+   transport is the only difference, and the QNX transports are
+   selected at compile time by `__QNX__`.
 3. **Fail-closed.** A proposal proceeds only on an explicit PASS /
    NOT TRIGGERED verdict. No reply (guardian down, link broken) means
    no dose change; the pump reports the failure instead of proceeding.
@@ -71,14 +73,15 @@ real-time services and security policies.
 ## What is implemented vs. what is productisation
 
 Implemented and host-verified now; on-QNX run scripted in
-RUN_ON_QNX.md: the C engine, both transports, the pump scenarios, both
+RUN_ON_QNX.md: the C engine, all three transports (TCP, native message
+passing, and the `/dev/medcircuit` resource manager), the pump
+scenarios (over message passing and over the resource manager), both
 crash modes with supervisor restart, the benchmark, the UI bridge, the
 buildfile snippet.
 
-Named honestly as *not* implemented: a resource-manager (`/dev/...`)
-interface, a secpol security policy, ham-based supervision (the demo
-supervisor shows the same restart contract in miniature), and any
-hardware target beyond QEMU x86_64.
+Named honestly as *not* implemented: a secpol security policy,
+ham-based supervision (the demo supervisor shows the same restart
+contract in miniature), and any hardware target beyond QEMU x86_64.
 
 ## The significant update (for the submission form)
 

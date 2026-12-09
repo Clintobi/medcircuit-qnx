@@ -23,6 +23,13 @@
  *                   case for the server. The guardian's reply simply
  *                   has nowhere to go (ESRCH on QNX) and it keeps
  *                   serving.
+ *   --resmgr        talk to the guardian through its QNX resource
+ *                   manager at /dev/medcircuit instead of native
+ *                   message passing: open the device, write one
+ *                   request line, read the verdict line back. The
+ *                   payloads are identical; only the transport (a
+ *                   filesystem path, usable from any language or a
+ *                   shell) differs.
  *   --supervise     supervise a child pump process; restart it after a
  *                   crash, resuming at the next proposal.
  *
@@ -36,6 +43,7 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <signal.h>
@@ -60,9 +68,19 @@
 
 static int g_coid = -1;          /* QNX connection id (native mode)   */
 static char g_addr[128] = "127.0.0.1:9777";  /* host TCP mode        */
+static int g_use_resmgr = 0;     /* talk via /dev/medcircuit instead  */
+static int g_resmgr_fd = -1;     /* open fd for /dev/medcircuit       */
 
 static int transport_open(void)
 {
+    if (g_use_resmgr) {
+        g_resmgr_fd = open("/dev/medcircuit", O_RDWR);
+        if (g_resmgr_fd < 0) {
+            perror("open(/dev/medcircuit)");
+            return -1;
+        }
+        return 0;
+    }
 #ifdef __QNX__
     g_coid = name_open("medcircuit/guardian", 0);
     if (g_coid == -1) {
@@ -76,10 +94,60 @@ static int transport_open(void)
 #endif
 }
 
+/* Resource-manager transport: write the request line, read the
+ * verdict line. Mirrors the /dev/medcircuit protocol documented in
+ * guardian.c (one write = one request; reads return that request's
+ * verdict line, then EOF). The request and its terminating newline
+ * must go out in ONE write() — on this transport every write() is a
+ * complete request, so a separate "\n" write would be a second,
+ * empty request and would replace the verdict. Plain POSIX file
+ * I/O — compiles on any host, but the device node only exists
+ * where the guardian runs serve-resmgr (QNX). */
+static int resmgr_roundtrip(const char *request, char *reply, size_t replyn)
+{
+    char line[REPLY_MAX];
+    const char *p;
+    size_t left, rlen = 0;
+    int llen = snprintf(line, sizeof line, "%s\n", request);
+
+    if (llen < 0 || llen >= (int)sizeof line)
+        return -1;
+    p = line;
+    left = (size_t)llen;
+    while (left > 0) {
+        ssize_t w = write(g_resmgr_fd, p, left);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("write(/dev/medcircuit)");
+            return -1;
+        }
+        p += (size_t)w;
+        left -= (size_t)w;
+    }
+    while (rlen + 1 < replyn) {
+        char ch;
+        ssize_t r = read(g_resmgr_fd, &ch, 1);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            perror("read(/dev/medcircuit)");
+            return -1;
+        }
+        if (r == 0 || ch == '\n')
+            break;
+        reply[rlen++] = ch;
+    }
+    reply[rlen] = '\0';
+    return rlen > 0 ? 0 : -1;
+}
+
 /* Send one request line, read one reply line (NUL-terminated, no
  * trailing newline in the reply buffer). Returns 0 or -1. */
 static int transport_roundtrip(const char *request, char *reply, size_t replyn)
 {
+    if (g_use_resmgr)
+        return resmgr_roundtrip(request, reply, replyn);
 #ifdef __QNX__
     if (MsgSend(g_coid, request, (int)strlen(request) + 1,
                 reply, (int)replyn) == -1) {
@@ -319,6 +387,8 @@ int main(int argc, char **argv)
             crash_mid = atoi(argv[++i]);
         else if (strcmp(argv[i], "--supervise") == 0)
             supervise = 1;
+        else if (strcmp(argv[i], "--resmgr") == 0)
+            g_use_resmgr = 1;
         else if (strcmp(argv[i], "--from-step") == 0 && i + 1 < argc)
             from_step = atoi(argv[++i]) - 1;
         else if (strcmp(argv[i], "--addr") == 0 && i + 1 < argc) {
@@ -340,15 +410,26 @@ int main(int argc, char **argv)
             int status = 0;
             if (pid == 0) {
                 char frombuf[16], cabuf[16], cmbuf[16];
+                char *cargv[20];
+                int ci = 0;
                 snprintf(frombuf, sizeof frombuf, "%d", done + 1);
                 snprintf(cabuf, sizeof cabuf, "%d", first ? crash_at : 0);
                 snprintf(cmbuf, sizeof cmbuf, "%d", first ? crash_mid : 0);
-                execl(argv[0], argv[0],
-                      "--from-step", frombuf,
-                      "--crash-at", cabuf,
-                      "--crash-mid", cmbuf,
-                      "--state", state_path,
-                      "--addr", g_addr, (char *)NULL);
+                cargv[ci++] = argv[0];
+                cargv[ci++] = "--from-step";
+                cargv[ci++] = frombuf;
+                cargv[ci++] = "--crash-at";
+                cargv[ci++] = cabuf;
+                cargv[ci++] = "--crash-mid";
+                cargv[ci++] = cmbuf;
+                cargv[ci++] = "--state";
+                cargv[ci++] = (char *)state_path;
+                cargv[ci++] = "--addr";
+                cargv[ci++] = g_addr;
+                if (g_use_resmgr)
+                    cargv[ci++] = "--resmgr";
+                cargv[ci] = NULL;
+                execv(argv[0], cargv);
                 _exit(127);
             }
             if (pid < 0) {
@@ -385,6 +466,7 @@ int main(int argc, char **argv)
         return 2;
     printf("[PUMP] infusion pump online; guardian link established "
            "(%s)\n",
+           g_use_resmgr ? "/dev/medcircuit resource manager" :
 #ifdef __QNX__
            "QNX native message passing"
 #else

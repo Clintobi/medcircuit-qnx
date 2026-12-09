@@ -75,6 +75,22 @@ Then the demo itself (or simply `./run_demo.sh qnx`):
 tail /tmp/decision_log.jsonl               # (evidence 7) the audit trail
 ```
 
+The guardian also serves as a QNX resource manager at
+`/dev/medcircuit` — the same protocol and the same engine behind a
+filesystem path, so any process (or a shell) can use it with plain
+open/write/read. One write() is one complete request line; the
+following read() returns that request's verdict line, then EOF:
+
+```sh
+/usr/local/bin/medcircuit_guardian --log /tmp/resmgr_decision_log.jsonl \
+    --rt-prio 20 serve-resmgr &
+ls -l /dev/medcircuit                      # the device node is live
+/usr/local/bin/medcircuit_pump --resmgr    # (evidence: 07_resmgr.txt) the same ten
+                                           # proposals through /dev/medcircuit;
+                                           # verdicts and log lines identical
+                                           # in shape to the native run
+```
+
 ## Step 4 — clinician UI against the QNX guardian (optional, for screenshots)
 
 The guardian's TCP mode carries the identical protocol, so the stock UI
@@ -97,6 +113,9 @@ QNX_GUARDIAN_ADDR=<qemu-target-ip>:9777 python3 qnx/web_server_qnx.py --port 878
       paracetamol 6,000 mg → **BLOCK**; methotrexate daily → **BLOCK**
 - [ ] Screenshot/log: crash + supervisor restart + final probe BLOCKED
 - [ ] Screenshot/log: `bench` table on QNX (the determinism numbers)
+- [ ] Log: resource-manager run — `/dev/medcircuit` node present,
+      pump `--resmgr` proposals blocked/passed, decision log written
+      by the resmgr path
 - [ ] Screenshot: clinician UI with the `qnx` mode badge
 - [ ] Excerpt: `decision_log.jsonl` tail
 - [ ] Demo video (< 3 min, public on YouTube) per the shot list in the

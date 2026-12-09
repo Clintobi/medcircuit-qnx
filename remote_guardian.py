@@ -64,7 +64,13 @@ class RemoteGuardian:
                     return json.loads(fh.readline())
 
     # -- Guardian interface --------------------------------------------
-    def check_rule(self, rule_name: str, values: dict) -> CheckResult:
+    def check_rule(self, rule_name: str, values: dict,
+                   action: dict | None = None, log: bool = True) -> CheckResult:
+        # `action`/`log` are accepted for exact interface compatibility
+        # with Guardian.check_rule (the agent layer passes action=).
+        # The daemon protocol carries no action field — the daemon logs
+        # every check server-side and records action as null, so there
+        # is nothing to forward; verdicts are unaffected.
         tokens = " ".join(f"{k}={_fmt(v)}" for k, v in values.items())
         reply = self._request(f"check {rule_name} {tokens}".strip())
         if "error" in reply:

@@ -42,15 +42,19 @@ before it ever reached the device.
   rules as compiled TAP-02 netlists (718 gates), baked in at build time
   by `gen_rules.py`. Modes: `check`, `selftest` (55-case boundary
   battery), `bench` (latency distribution), `serve` (TCP), and on QNX
-  `serve-native` (native message passing), plus `--rt-prio N`
-  (SCHED_FIFO) for the real-time run.
+  `serve-native` (native message passing) and `serve-resmgr` (a QNX
+  resource manager at `/dev/medcircuit`: write a request line, read
+  the verdict line — the same protocol over plain file I/O), plus
+  `--rt-prio N` (SCHED_FIFO) for the real-time run.
 - **Infusion pump** (`pump.c`): the device process. Ten scripted
   proposals (insulin, IV paracetamol — adult and paediatric,
   methotrexate, opioid/sedation), each checked before "delivery".
   `--crash-at N` / `--crash-mid N` inject device faults; `--supervise`
-  restarts the pump after a crash. **The guardian is never restarted** —
-  fault isolation is the microkernel's process model, demonstrated, not
-  asserted. Fail-closed: no verdict, no dose change.
+  restarts the pump after a crash; `--resmgr` runs the same proposals
+  through `/dev/medcircuit` instead of message passing. **The guardian
+  is never restarted** — fault isolation is the microkernel's process
+  model, demonstrated, not asserted. Fail-closed: no verdict, no dose
+  change.
 - **Clinician UI bridge** (`remote_guardian.py`, `web_server_qnx.py`):
   a web UI whose verdicts come from the daemon. The UI is an observer;
   it is not in the safety path, and if it dies nothing about
@@ -93,6 +97,7 @@ SCHED_FIFO priority 20 over native message passing. Full logs in
 | Pump demo | insulin @ glucose 3.1 → **BLOCK** (PASS at 5.6); paracetamol 6,000 mg → **BLOCK**; methotrexate daily → **BLOCK** (PASS weekly); opioid + benzodiazepine → **BLOCK** ([04](evidence/04_pump_crash_at.txt)) |
 | Fault isolation | pump crashed after proposal 3, and again **with a check in flight** at proposal 5; supervisor restarted it both times; guardian never restarted; final probe still **BLOCKED** ([05](evidence/05_pump_crash_mid.txt)) |
 | Audit trail | 83 decision-log entries, every one stamped mode `qnx` — including the check that was in flight when the pump died ([decision_log.jsonl](evidence/decision_log.jsonl)) |
+| Resource manager | guardian serving at `/dev/medcircuit` (`crw-rw-rw-`); pump `--resmgr` ran all ten proposals with the same verdicts; a shell holding the device open got the full JSON verdicts (metformin eGFR 29 → **BLOCK**, 30 → **PASS**); 13 decision-log entries written by the resmgr path ([07](evidence/07_resmgr.txt)) |
 
 (Bench max-column spikes are QEMU/TCG scheduling noise on the host, not
 evaluation time — the averages and p99 are the determinism story.)
@@ -119,8 +124,9 @@ Then follow **[RUN_ON_QNX.md](RUN_ON_QNX.md)** — the step-by-step
 runbook for the QEMU x86_64 target, including the evidence-capture
 sequence above. **[DESIGN.md](DESIGN.md)** gives the design rationale
 and the claim discipline: what is implemented vs. what is named as a
-productisation step (a `/dev` resource-manager front-end and a secpol
-confinement policy are *not* claimed).
+productisation step (a secpol confinement policy is *not* claimed;
+the `/dev/medcircuit` resource-manager front-end *is* implemented —
+see the evidence table).
 
 ## Why C, not Python, on the device
 
