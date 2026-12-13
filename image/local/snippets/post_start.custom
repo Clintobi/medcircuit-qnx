@@ -1,0 +1,24 @@
+# local/snippets/post_start.custom
+# Commands executed from post_startup.sh. Executed at the end of system startup whether slm is in use
+# or not
+#
+# To allow resource managers to be run properly with and without security policies, command lines
+# should be written in one of the following forms:
+#
+#     START(resmgr_t) resmgr DROPROOT(resmgr_uid)
+#     STARTU(resmgr_t, resmgr_uid) resmgr
+# Where resmgr_t is the security type name (arbitrary but usually the name of the resmgr with _t appended),
+# and resmgr_uid is the id to use for both uid and gid.  DROPROOT is used only in cases where the
+# resource manager supports a -U option for switching to non-root.
+
+# --- MedCircuit Guardian autostart -----------------------------------
+# Start the safety process at the end of system startup, before any
+# device process exists. The guardian applies its own fixed real-time
+# priority (SCHED_FIFO 20) via --rt-prio. Its decision log lives on
+# the writable data partition (/data), as a product image would do.
+# The pump is deliberately NOT started here: it is the interactive
+# demo driver, run from the shell. Nothing supervises the guardian in
+# this image (no ham policy) — if it exits, it stays down until reboot;
+# that is a productisation step, not part of this demo image.
+echo "---> Starting MedCircuit guardian (autostart)"
+/system/bin/medcircuit_guardian --log /data/decision_log.jsonl --rt-prio 20 serve-native &

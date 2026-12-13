@@ -1,0 +1,12 @@
+# local/snippets/system_files.custom
+# MedCircuit Guardian — files baked into the system partition.
+# These land at /system/bin/... in the running image (the system
+# partition is mounted at /system; /system/bin is on the default PATH).
+# Host paths are relative to this image project directory (mkqnximage
+# runs the partition builders from here): ../ is qnx/, where `make qnx`
+# puts the binaries. Re-run `make qnx` first if the binaries change,
+# then rebuild the image.
+
+[perms=0755 uid=0 gid=0] bin/medcircuit_guardian = ../build/x86_64/medcircuit_guardian
+[perms=0755 uid=0 gid=0] bin/medcircuit_pump = ../build/x86_64/medcircuit_pump
+[perms=0755 uid=0 gid=0] bin/run_demo.sh = ../run_demo.sh
