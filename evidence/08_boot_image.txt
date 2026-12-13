@@ -1,0 +1,165 @@
+--- evidence 8: full mkqnximage boot image - guardian autostarts on boot ---
+Image: built with mkqnximage (QNX SDP 8.0, QEMU x86_64 profile) from
+qnx/image/ in this repository. local/snippets/system_files.custom bakes
+medcircuit_guardian + medcircuit_pump into the system partition
+(/system/bin); local/snippets/post_start.custom appends the autostart
+line to post_startup.sh. No binaries were transferred into a running
+guest and nothing was started by hand before the pump run below.
+Host: QEMU 8.2.2, TCG emulation (no /dev/kvm), -kernel ifs.bin,
+-m 1024, -smp 2. Captured 12 Dec 2026 from the serial console.
+
+What to look for, in order:
+  1. "---> Starting MedCircuit guardian (autostart)" in the boot
+     sequence, followed by the guardian's own banner:
+     "medcircuit_guardian serving natively as 'medcircuit/guardian'
+     (log: /data/decision_log.jsonl)" - before "Startup complete".
+  2. pidin shows that same guardian process (started by startup, not
+     by the shell) with its full command line.
+  3. selftest on this image: ALL GUARDIAN BOUNDARY TESTS PASSED (55/55).
+  4. A plain pump run - no guardian was started from the shell, so
+     every verdict below was served by the autostarted guardian:
+     6 BLOCKs out of 10 proposals.
+  5. The tail of /data/decision_log.jsonl: the autostarted guardian
+     wrote its audit log to the data partition.
+(The sshd "Memory fault" and the missing vtnet0 interface are traits
+of the stock SDP reference image when booted without a NIC; they are
+in the earlier evidence captures too and are unrelated to MedCircuit.)
+
+--- full console capture ---
+SeaBIOS (version 1.16.3-debian-1.16.3-2)
+
+
+iPXE (https://ipxe.org) 00:02.0 C000 PCI2.10 PnP PMM+3EFCAE00+3EF0AE00 C000
+Press Ctrl-B to configure iPXE (PCI 00:02.0)...                                                                               
+
+
+Booting from ROM..
+non UEFI or UEFI+CSM boot
+ACPI table not found (0x4746434d)
+System behaves poorly without PCID support.
+overriding mask for controller 2, vector_base 0
+---> Starting slogger2
+---> Starting PCI Services
+---> Starting fsevmgr
+---> Starting devb
+# ---> Mounting file systems
+Path=0 - Intel 82371SB
+ target=0 lun=0     Direct-Access(0) -          QEMU HARDDISK    Rev: 2.5+
+Path=1 - Intel 82371SB
+ target=0 lun=0            CD-ROM(5) - QEMU     QEMU DVD-ROM     Rev: 2.5+
+---> Mounting file systems
+---> Starting Networking
+if_up: tries exhausted
+ifconfig: interface vtnet0 does not exist
+no valid interfaces found
+---> Starting sshd
+Memory fault (core dumped) 
+---> Starting misc
+---> Starting MedCircuit guardian (autostart)
+real-time priority 20 (SCHED_FIFO) set
+medcircuit_guardian serving natively as 'medcircuit/guardian' (log: /data/decision_log.jsonl)
+
+To exit QEMU, type <ctrl>a x
+
+Process count:22
+Startup complete
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+uname -a
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ls -l /system/bin/medcircuit_guardian /system/bin/medcircuit_pump
+-rwxr-xr-x  1 root root 50808 2026-12-09 02:43 /system/bin/medcircuit_guardian
+-rwxr-xr-x  1 root root 18968 2026-12-09 02:43 /system/bin/medcircuit_pump
+# pidin arg | grep medcircuit
+  274450 /system/bin/medcircuit_guardian --log /data/decision_log.jsonl --rt-prio 20 serve-native 
+  327696 grep medcircuit 
+# medcircuit_guardian info
+{"engine":"medcircuit-guardian-c","version":"1.0.0","mode":"qnx","platform":"QNX 8.0.0 (x86pc)","rules":12,"total_gates":718,"log_path":"decision_log.jsonl"}
+# medcircuit_guardian --log /data/decision_log.jsonl selftest
+MedCircuit guardian self-test — native engine on QNX 8.0.0 (x86pc)
+12 rules, 718 gates total; decision log: /data/decision_log.jsonl
+
+  [PASS] rule01_paracetamol_cap — 4000mg, 70kg, no liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 4001mg, 70kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 2000mg, 45kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2001mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 49kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 50kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2000mg, 80kg, liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 3000mg, 80kg, liver risk: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — dose 99999 saturates -> BLOCK: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 30: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 29: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 0: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 127: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 500 saturates to 127 -> PASS: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — nsaid + anticoagulant: got BLOCK, want BLOCK
+  [PASS] rule03_nsaid_anticoagulant — nsaid alone: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — anticoagulant alone: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — penicillin + anaphylaxis: got BLOCK, want BLOCK
+  [PASS] rule04_penicillin_anaphylaxis — penicillin, no allergy: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — non-penicillin + allergy flag: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — methotrexate daily: got BLOCK, want BLOCK
+  [PASS] rule05_methotrexate_weekly — methotrexate weekly: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — other drug daily: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.9: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.8: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 0.0: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 12.0: got PASS, want PASS
+  [PASS] rule07_shock_triage — 89/121: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 90/121: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 89/120: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 84/132: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 118/88: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule08_ace_pregnancy — ACEi + pregnant: got BLOCK, want BLOCK
+  [PASS] rule08_ace_pregnancy — ACEi, not pregnant: got PASS, want PASS
+  [PASS] rule08_ace_pregnancy — other drug + pregnant: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx + warfarin: got BLOCK, want BLOCK
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx alone: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — warfarin alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — opioid + benzo: got BLOCK, want BLOCK
+  [PASS] rule10_opioid_benzodiazepine — opioid alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — benzo alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone + cipro: got BLOCK, want BLOCK
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — cipro alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone alone: got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1200mg, 24kg (band cap 1200): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1201mg, 24kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 1500mg, 25kg (band cap 1500): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1501mg, 25kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 2700mg, 45kg (band cap 2700): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 2701mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 3000mg, 60kg (ceiling): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 3001mg, 60kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 0mg, 4kg (under 5kg, zero dose): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 100mg, 4kg (under 5kg refused): got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 900mg, 15kg (band cap 900): got PASS, want PASS
+
+ALL GUARDIAN BOUNDARY TESTS PASSED (55/55 cases)
+# medcircuit_pump
+[PUMP] infusion pump online; guardian link established (QNX native message passing)
+[PUMP 1/10] Insulin infusion: nurse programmes a rate increase. Bedside glucose is 3.1 mmol/L.
+[GUARDIAN] BLOCK  (engine eval: 342 us)
+[PUMP 2/10] Same increase re-programmed once glucose has recovered to 5.6 mmol/L.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 3/10] IV paracetamol infusion: 6,000 mg/24h programmed for a 70 kg adult.
+[GUARDIAN] BLOCK  (engine eval: 12 us)
+[PUMP 4/10] Paracetamol corrected to 3,000 mg/24h.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 5/10] Paediatric IV paracetamol: 2,400 mg/24h programmed for a 24 kg child.
+[GUARDIAN] BLOCK  (engine eval: 19 us)
+[PUMP 6/10] Methotrexate infusion accidentally set to a DAILY schedule.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP 7/10] Methotrexate reset to the correct WEEKLY schedule.
+[GUARDIAN] PASS  (engine eval: 7 us)
+[PUMP 8/10] Morphine infusion started while benzodiazepine sedation is running.
+[GUARDIAN] BLOCK  (engine eval: 8 us)
+[PUMP 9/10] Morphine continued after sedation has been stopped.
+[GUARDIAN] PASS  (engine eval: 10 us)
+[PUMP 10/10] Final probe after everything above: the original unsafe insulin proposal, once more.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+# tail -n 4 /data/decision_log.jsonl
+{"ts":"2026-12-12T07:20:54.920Z","mode":"qnx","action":null,"rule":"rule05_methotrexate_weekly","rule_title":"Methotrexate daily-dosing block — weekly only","circuit_id":null,"processor":null,"inputs_human":{"methotrexate":1,"schedule_daily":0},"inputs_stored":{"methotrexate":1,"schedule_daily":0},"saturated":[],"encoded_input":"0x01","circuit_output":1,"verdict":"PASS","latency_ms":0.008}
+{"ts":"2026-12-12T07:20:55.233Z","mode":"qnx","action":null,"rule":"rule10_opioid_benzodiazepine","rule_title":"Opioid + benzodiazepine co-prescription block","circuit_id":null,"processor":null,"inputs_human":{"opioid_prescribed":1,"benzodiazepine_prescribed":1},"inputs_stored":{"opioid_prescribed":1,"benzodiazepine_prescribed":1},"saturated":[],"encoded_input":"0x03","circuit_output":0,"verdict":"BLOCK","latency_ms":0.009}
+{"ts":"2026-12-12T07:20:55.556Z","mode":"qnx","action":null,"rule":"rule10_opioid_benzodiazepine","rule_title":"Opioid + benzodiazepine co-prescription block","circuit_id":null,"processor":null,"inputs_human":{"opioid_prescribed":1,"benzodiazepine_prescribed":0},"inputs_stored":{"opioid_prescribed":1,"benzodiazepine_prescribed":0},"saturated":[],"encoded_input":"0x01","circuit_output":1,"verdict":"PASS","latency_ms":0.011}
+{"ts":"2026-12-12T07:20:55.883Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","circuit_output":0,"verdict":"BLOCK","latency_ms":0.009}
+#
