@@ -35,44 +35,74 @@ make qnx                                  # build/x86_64/medcircuit_guardian
                                           # build/x86_64/medcircuit_pump
 ```
 
-## Step 2 — boot the QEMU target and get the binaries in
+## Step 2 — boot the MedCircuit image (the guardian starts itself)
 
-Follow the **QNX SDP 8.0 Quick Start Guide** to boot the x86_64 QEMU
-reference image and reach a shell. Then either:
+The primary route is the full boot image in `image/` (see
+`image/README.md` and `medcircuit.build` for the spec): a complete
+`mkqnximage` disk image (QEMU x86_64 profile) with the guardian and
+pump baked into the system partition (`/system/bin/`) and the
+guardian autostarting at the end of system startup, logging to
+`/data/decision_log.jsonl`.
 
-- **(a) rebuild the image with the binaries inside:** add the lines
-  from `medcircuit.build` to the image buildfile and re-run `mkifs` as
-  the Quick Start describes; or
-- **(b) transfer the two binaries** (`build/x86_64/medcircuit_guardian`,
-  `build/x86_64/medcircuit_pump`, plus `run_demo.sh`) into the running
-  image by the file-transfer method the Quick Start image supports,
-  and `chmod +x` them.
+```sh
+source /path/to/qnx800/qnxsdp-env.sh
+make qnx                                   # if the binaries changed
+cd image/
+mkqnximage --type=qemu --noprompt --clean  # builds output/ifs.bin + disk
+qemu-system-x86_64 -machine pc -smp 2 --cpu max -m 1024 \
+  -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
+  -kernel output/ifs.bin \
+  -object rng-random,filename=/dev/urandom,id=rng0 \
+  -device virtio-rng-pci,rng=rng0 \
+  -vga none -nographic -serial mon:stdio
+```
+
+Watch the boot: `---> Starting MedCircuit guardian (autostart)` and
+the guardian's `serving natively as 'medcircuit/guardian'` banner
+appear **before** `Startup complete`. Nothing else needs starting —
+`medcircuit_pump` at the shell is served by that guardian. (Evidence:
+`evidence/08_boot_image.txt`.) Autostart starts the guardian only:
+not the pump, not the resource-manager front-end, and nothing
+supervises the guardian — no ham policy is in the image.
+
+*Alternative (manual route, how the earlier evidence 01–07 was
+captured):* boot the stock SDP QEMU reference image per the Quick
+Start Guide, transfer `build/x86_64/medcircuit_guardian`,
+`build/x86_64/medcircuit_pump` and `run_demo.sh` into the running
+image, `chmod +x` them, and start the guardian by hand as Step 3
+shows.
 
 ## Step 3 — run the evidence sequence (QNX shell)
 
+On the boot image the binaries are on the PATH (`/system/bin`) and
+the guardian is already running; on the manual route, start it first
+(the `serve-native &` line below) and use the transferred paths.
+
 ```sh
 uname -a                                   # (evidence 1) QNX 8.0 identity
-/usr/local/bin/medcircuit_guardian info    # platform string reads "QNX ..."
-/usr/local/bin/medcircuit_guardian --log /tmp/decision_log.jsonl selftest
+medcircuit_guardian info                   # platform string reads "QNX ..."
+medcircuit_guardian --log /data/decision_log.jsonl selftest
                                            # (evidence 2) 55/55 boundary cases
-/usr/local/bin/medcircuit_guardian --log /tmp/decision_log.jsonl bench 20000
+medcircuit_guardian --log /data/decision_log.jsonl bench 20000
                                            # (evidence 3) latency table
 ```
 
-Then the demo itself (or simply `./run_demo.sh qnx`):
+Then the demo itself:
 
 ```sh
-/usr/local/bin/medcircuit_guardian --log /tmp/decision_log.jsonl \
+# manual route only — the boot image already has the guardian running:
+medcircuit_guardian --log /tmp/decision_log.jsonl \
     --rt-prio 20 serve-native &
-/usr/local/bin/medcircuit_pump --supervise --crash-at 3
+medcircuit_pump --supervise --crash-at 3
                                            # (evidence 4) proposals blocked/passed;
                                            # (evidence 5) pump crashes after #3,
                                            # supervisor restarts it, guardian
                                            # never restarts, final probe still BLOCKED
-/usr/local/bin/medcircuit_pump --supervise --crash-mid 5
+medcircuit_pump --supervise --crash-mid 5
                                            # (evidence 6) pump dies with a check
                                            # in flight; that check is in the log
-tail /tmp/decision_log.jsonl               # (evidence 7) the audit trail
+tail /data/decision_log.jsonl              # boot image (manual route: /tmp/...)
+                                           # (evidence 7) the audit trail
 ```
 
 The guardian also serves as a QNX resource manager at
@@ -99,7 +129,7 @@ can observe the QNX run. Start a second daemon process for the UI
 
 ```sh
 # on QNX:
-/usr/local/bin/medcircuit_guardian --log /tmp/decision_log.jsonl serve 9777 &
+medcircuit_guardian --log /tmp/decision_log.jsonl serve 9777 &
 # on the host:
 QNX_GUARDIAN_ADDR=<qemu-target-ip>:9777 python3 qnx/web_server_qnx.py --port 8787
 # open http://127.0.0.1:8787 — badge reads mode "qnx"  (evidence 8)
@@ -107,6 +137,9 @@ QNX_GUARDIAN_ADDR=<qemu-target-ip>:9777 python3 qnx/web_server_qnx.py --port 878
 
 ## Evidence checklist for the submission
 
+- [ ] Log: boot image — autostart banner before "Startup complete",
+      autostarted guardian serving a pump run, log on `/data`
+      (`evidence/08_boot_image.txt`)
 - [ ] Screenshot: `uname -a` + `medcircuit_guardian info` on QNX
 - [ ] Screenshot/log: `selftest` — "ALL GUARDIAN BOUNDARY TESTS PASSED (55/55)"
 - [ ] Screenshot/log: pump run — insulin at glucose 3.1 → **BLOCK**;

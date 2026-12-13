@@ -34,11 +34,11 @@ real-time services and security policies.
 
 | Criterion | Design answer | Evidence produced |
 |---|---|---|
-| Technological Implementation | Native C99 engine compiled with qcc for QNX 8.0; guardian as its own process serving QNX native message passing (`name_attach`/`MsgReceive`/`MsgReply` server, `name_open`/`MsgSend` client); SCHED_FIFO priority option; mkifs buildfile for image integration | Repo builds for QNX from the Makefile's `qnx` target; demo runs on the QEMU target; code paths are in `guardian.c`/`pump.c` under `__QNX__` |
+| Technological Implementation | Native C99 engine compiled with qcc for QNX 8.0; guardian as its own process serving QNX native message passing (`name_attach`/`MsgReceive`/`MsgReply` server, `name_open`/`MsgSend` client); SCHED_FIFO priority option; a full `mkqnximage` boot image (QEMU x86_64) with both binaries baked into the system partition and the guardian autostarting at system startup | Repo builds for QNX from the Makefile's `qnx` target; the boot image builds from `image/`; demo runs on the QEMU target; code paths are in `guardian.c`/`pump.c` under `__QNX__` |
 | Design | A clinician-readable story on screen: device proposes → guardian answers → log grows. The stock clinician UI runs against the daemon unchanged, badge showing mode `qnx` | Demo video sequence; UI screenshots |
 | Potential Impact | Medication errors are a leading cause of preventable patient harm; infusion devices are exactly where dose errors reach the patient. A verified, offline, on-device veto is deployable where cloud checks are not (wards with poor connectivity, low-resource settings) | The scenario set is drawn from real high-alert medication classes: insulin, opioids, methotrexate, paracetamol |
 | Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. AI-era framing: apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/` |
-| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; image/boot integration via mkifs snippet ✓; resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. Secpol: **not claimed** — a secpol confinement policy for the guardian is named as a productisation step, not an implemented feature | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build`; resmgr run in `evidence/07_resmgr.txt` |
+| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; boot integration ✓ — a full `mkqnximage` disk image that boots with the guardian already running (autostarted from `post_startup.sh`, decision log on the data partition; the pump is deliberately not autostarted, and nothing supervises the guardian in the image — no ham policy is claimed); resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. Secpol: **not claimed** — a secpol confinement policy for the guardian is named as a productisation step, not an implemented feature | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build` + `image/` (the boot-image spec and project); boot capture in `evidence/08_boot_image.txt`; resmgr run in `evidence/07_resmgr.txt` |
 
 ## Architecture decisions (and the evidence for each)
 
@@ -72,12 +72,16 @@ real-time services and security policies.
 
 ## What is implemented vs. what is productisation
 
-Implemented and host-verified now; on-QNX run scripted in
-RUN_ON_QNX.md: the C engine, all three transports (TCP, native message
-passing, and the `/dev/medcircuit` resource manager), the pump
-scenarios (over message passing and over the resource manager), both
-crash modes with supervisor restart, the benchmark, the UI bridge, the
-buildfile snippet.
+Implemented and verified on QNX (evidence in `evidence/`): the C
+engine, all three transports (TCP, native message passing, and the
+`/dev/medcircuit` resource manager), the pump scenarios (over message
+passing and over the resource manager), both crash modes with
+supervisor restart, the benchmark, the UI bridge, and the full
+`mkqnximage` boot image — guardian and pump baked into the system
+partition, guardian autostarting on boot (evidence
+`08_boot_image.txt`: autostart banner before "Startup complete", the
+autostarted guardian serving a full pump run, decision log written to
+`/data`).
 
 Named honestly as *not* implemented: a secpol security policy,
 ham-based supervision (the demo supervisor shows the same restart

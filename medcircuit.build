@@ -1,33 +1,49 @@
-# medcircuit.build — QNX 8.0 image buildfile (mkifs) snippet.
+# medcircuit.build — how MedCircuit ships as a QNX 8.0 image.
 #
-# Add these lines to the buildfile of the QNX SDP 8.0 x86_64 QEMU
-# reference image (see RUN_ON_QNX.md), or use them as the spec for
-# copying the binaries into a running image. Paths on the left are the
-# locations inside the QNX image; paths on the right are host paths
-# relative to this repository's qnx/ directory after `make qnx`.
+# Earlier revisions of this file were an mkifs buildfile *snippet*:
+# lines to paste into the SDP reference image's buildfile. That is no
+# longer the story. MedCircuit now ships as a complete, bootable
+# mkqnximage disk image (QEMU x86_64 profile) with the guardian
+# autostarting on boot. The image project lives in image/ in this
+# repository:
 #
-# The guardian is the safety process: it must be present and startable
-# independently of any device or UI process. The decision log lives on
-# a writable filesystem in a product image; for the QEMU demo the
-# daemon is started with --log pointing at a writable path.
-
-[perms=0755 uid=0 gid=0] /usr/local/bin/medcircuit_guardian = build/x86_64/medcircuit_guardian
-[perms=0755 uid=0 gid=0] /usr/local/bin/medcircuit_pump = build/x86_64/medcircuit_pump
-[perms=0755 uid=0 gid=0] /usr/local/bin/run_demo.sh = run_demo.sh
-
-# Demo working directory for the decision log (on the QEMU reference
-# image, /tmp is writable; a product image would use a dedicated
-# data partition with its own retention policy):
-#   medcircuit_guardian --log /tmp/decision_log.jsonl serve-native &
-#   medcircuit_pump --supervise --crash-at 3
+#   image/README.md                          build + boot instructions
+#   image/local/snippets/system_files.custom the file list below
+#   image/local/snippets/post_start.custom   the autostart block below
 #
-# Notes for a product image (not required for the hackathon demo):
-# - Start the guardian from the system startup script BEFORE any device
-#   process, at a fixed real-time priority:
-#       on -p 20 medcircuit_guardian --log /data/decision_log.jsonl serve-native
-# - Supervise device processes with the QNX High Availability Manager
-#   (ham) or a watchdog; the demo's --supervise flag shows the same
-#   restart contract in miniature.
-# - A security policy (secpol) confining the guardian to its channel
-#   and log file is the natural hardening step; the demo does not
-#   depend on it and does not claim it.
+# What the image contains (system partition, mounted at /system):
+#
+#   [perms=0755] bin/medcircuit_guardian = ../build/x86_64/medcircuit_guardian
+#   [perms=0755] bin/medcircuit_pump     = ../build/x86_64/medcircuit_pump
+#   [perms=0755] bin/run_demo.sh         = ../run_demo.sh
+#
+# (paths on the right are relative to the image/ project directory;
+# run `make qnx` in qnx/ first.)
+#
+# What runs at boot (appended to post_startup.sh, i.e. executed at
+# the end of system startup, before any device process exists):
+#
+#   /system/bin/medcircuit_guardian \
+#       --log /data/decision_log.jsonl --rt-prio 20 serve-native &
+#
+# The guardian applies SCHED_FIFO priority 20 itself via --rt-prio.
+# Its decision log lives on the writable data partition (/data), as
+# a product image would do.
+#
+# What autostart does NOT do (stated plainly, not implied):
+# - It does not start the pump: the pump is the interactive demo
+#   driver, run from the shell.
+# - It does not start the /dev/medcircuit resource-manager front-end;
+#   `serve-resmgr` is started by hand when wanted.
+# - It does not supervise the guardian: there is no ham policy in
+#   this image, so if the guardian exits it stays down until reboot.
+#   ham supervision and a secpol policy confining the guardian to
+#   its channel and log file are productisation steps (see
+#   DESIGN.md); the demo supervisor in pump.c shows the restart
+#   contract for *device* processes in miniature.
+#
+# Verified: evidence/08_boot_image.txt — a full boot capture of this
+# image in QEMU showing the autostart banner before "Startup
+# complete", the autostarted guardian in pidin, selftest 55/55, a
+# pump run served entirely by the autostarted guardian (6 BLOCKs in
+# 10 proposals), and the decision log written to /data.

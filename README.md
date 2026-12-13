@@ -149,9 +149,10 @@ implementation instead of diluting it.
 | `remote_guardian.py` | Guardian-interface client for the daemon |
 | `web_server_qnx.py` | Clinician UI backed by the daemon |
 | `run_demo.sh` | The demo sequence (host or QNX) |
-| `medcircuit.build` | mkifs buildfile snippet for a QNX image |
+| `medcircuit.build` | How MedCircuit ships as a QNX image (spec) |
+| `image/` | Full `mkqnximage` boot-image project: guardian + pump baked in, guardian autostarts on boot |
 | `tests/` | C-vs-Python equivalence harness + latest results |
-| `evidence/` | Logs from the on-QNX evidence run |
+| `evidence/` | Logs from the on-QNX evidence runs (incl. `08_boot_image.txt`, the boot-image capture) |
 | `DESIGN.md` | Design rationale, criteria map, claim discipline |
 | `RUN_ON_QNX.md` | On-QNX runbook + evidence checklist |
 

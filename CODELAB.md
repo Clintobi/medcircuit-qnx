@@ -178,9 +178,13 @@ Follow the **QNX SDP 8.0 Quick Start Guide** to build the x86_64 QEMU
 reference image (the SDP's `mkqnximage` QEMU profile) and boot it to
 a shell. Get the two binaries into the guest by either route:
 
-- **(a) baked into the image:** add the lines from `medcircuit.build`
-  in this repo to the image buildfile and rebuild with `mkifs`, as
-  the Quick Start describes — the binaries land in `/usr/local/bin`; or
+- **(a) baked into the image:** build the boot-image project shipped
+  in this repo under `image/` (spec in `medcircuit.build`): a full
+  `mkqnximage` image with the binaries in `/system/bin` — and the
+  guardian **autostarting on boot**, so skip the manual
+  guardian-start lines in the steps below and use `/system/bin`
+  paths. The capture of exactly that boot is
+  `evidence/08_boot_image.txt`; or
 - **(b) on the data partition:** place `medcircuit_guardian`,
   `medcircuit_pump` and `run_demo.sh` on the image's data partition
   and `chmod +x` them. In the verified run behind this codelab they
