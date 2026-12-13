@@ -57,13 +57,16 @@ qemu-system-x86_64 -machine pc -smp 2 --cpu max -m 1024 \
   -vga none -nographic -serial mon:stdio
 ```
 
-Watch the boot: `---> Starting MedCircuit guardian (autostart)` and
-the guardian's `serving natively as 'medcircuit/guardian'` banner
-appear **before** `Startup complete`. Nothing else needs starting —
-`medcircuit_pump` at the shell is served by that guardian. (Evidence:
-`evidence/08_boot_image.txt`.) Autostart starts the guardian only:
-not the pump, not the resource-manager front-end, and nothing
-supervises the guardian — no ham policy is in the image.
+On the `qnx-slm-secpol-trace` branch the image is built with
+`image/build.sh plain|open|secure` and booted with `image/run_qemu.sh`
+instead (see `image/README.md`). At boot SLM starts the guardian,
+waits for its name, then starts the pump in service mode; drive it with
+`pumpctl`. The step-by-step commands for the recorded run are in
+**[docs/RUN_SHEET.md](docs/RUN_SHEET.md)**.
+
+On the older image (evidence 08): watch for `---> Starting MedCircuit
+guardian (autostart)` and the guardian's `serving natively as
+'medcircuit/guardian'` banner **before** `Startup complete`.
 
 *Alternative (manual route, how the earlier evidence 01–07 was
 captured):* boot the stock SDP QEMU reference image per the Quick
@@ -151,8 +154,14 @@ QNX_GUARDIAN_ADDR=<qemu-target-ip>:9777 python3 qnx/web_server_qnx.py --port 878
       by the resmgr path
 - [ ] Screenshot: clinician UI with the `qnx` mode badge
 - [ ] Excerpt: `decision_log.jsonl` tail
-- [ ] Demo video (< 3 min, public on YouTube) per the shot list in the
-      submission pack
+- [ ] Log: SLM boot, guardian then pump, `pidin arg` (evidence 09)
+- [ ] Log: secure image, `mc-fake-guardian.sh` refused (evidence 10)
+- [ ] Log: `mc-trace-crash.sh 5` output and `/data/pump_crash.txt` (evidence 11)
+- [ ] Log: `slay medcircuit_guardian` during `pumpctl watch`, pump HOLD
+      then restored, every check still BLOCK (evidence 12)
+- [ ] Log: `bench 20000 --load 4` with and without `--rt-prio 20` (evidence 13)
+- [ ] Demo video (< 3 min, public on YouTube), script in
+      `docs/VIDEO_SCRIPT.md`
 
 If any step above fails on the real SDP, record the exact error — the
 host build of the identical sources is green, so a QNX-only failure is

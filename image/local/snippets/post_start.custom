@@ -11,14 +11,11 @@
 # and resmgr_uid is the id to use for both uid and gid.  DROPROOT is used only in cases where the
 # resource manager supports a -U option for switching to non-root.
 
-# --- MedCircuit Guardian autostart -----------------------------------
-# Start the safety process at the end of system startup, before any
-# device process exists. The guardian applies its own fixed real-time
-# priority (SCHED_FIFO 20) via --rt-prio. Its decision log lives on
-# the writable data partition (/data), as a product image would do.
-# The pump is deliberately NOT started here: it is the interactive
-# demo driver, run from the shell. Nothing supervises the guardian in
-# this image (no ham policy) — if it exits, it stays down until reboot;
-# that is a productisation step, not part of this demo image.
-echo "---> Starting MedCircuit guardian (autostart)"
-/system/bin/medcircuit_guardian --log /data/decision_log.jsonl --rt-prio 20 serve-native &
+# --- MedCircuit: guardian and pump under QNX slm ---------------------
+# medcircuit-start.sh writes the slm configuration and starts slm,
+# which launches the guardian (SCHED_FIFO 20, log on /data) and, once
+# the guardian's name exists, the pump service. slm restarts either
+# process if it dies. With a security policy, each runs under its own
+# type (medcircuit_guardian_t, medcircuit_pump_t). See image/README.md.
+echo "---> Starting MedCircuit (slm: guardian, then pump)"
+START(medcircuit_launch_t) /system/bin/medcircuit-start.sh

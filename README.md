@@ -21,7 +21,22 @@ before it ever reached the device.
 
 > **The agent proposes. The circuit disposes.**
 
+**Demo video:** *(YouTube link goes here once uploaded)*
+
+## Why it matters
+
+From 2005 through 2009 the FDA received about 56,000 adverse event
+reports for infusion pumps, and pumps were recalled 87 times. Smart
+pumps carry drug libraries, but those limits can be overridden, and in
+one observational study the library was not used on about one in ten
+US infusions. Every rule here maps to a documented error type, from
+ten-fold IV paracetamol overdoses in infants to methotrexate given
+daily instead of weekly. The full table, with sources, and a short
+ISO 14971 style hazard table are in **[docs/IMPACT.md](docs/IMPACT.md)**.
+
 ## Architecture
+
+![MedCircuit on QNX 8.0](docs/architecture.svg)
 
 ```
  [infusion pump process]        [guardian process]         [clinician UI]
@@ -55,6 +70,17 @@ before it ever reached the device.
   is never restarted** — fault isolation is the microkernel's process
   model, demonstrated, not asserted. Fail-closed: no verdict, no dose
   change.
+- **Launch, confinement and tracing (QNX)**: in the boot image, QNX
+  **SLM** (`slm`) starts the guardian first, waits for its name to
+  appear, then starts the pump, and restarts either one if it dies.
+  The image can be built with a **secpol** policy (`image/build.sh
+  secure`): guardian and pump run as their own types, and only the
+  guardian type may attach `medcircuit/guardian`, so a fake guardian
+  is refused (`mc-fake-guardian.sh`). `mc-trace-crash.sh` records a
+  **kernel trace** (`tracelogger`) of the pump dying with a check in
+  flight. `pumpctl` drives the pump service (run, watch, crash-at,
+  crash-mid, log). If the guardian goes away, the pump prints HOLD and
+  changes nothing until a verdict comes back.
 - **Clinician UI bridge** (`remote_guardian.py`, `web_server_qnx.py`):
   a web UI whose verdicts come from the daemon. The UI is an observer;
   it is not in the safety path, and if it dies nothing about
@@ -63,7 +89,8 @@ before it ever reached the device.
 ## The rules
 
 12 clinician-reviewed rules, 718 gates total — including the adult
-paracetamol 24-hour cap (2000 mg, confirmed for this build), metformin
+paracetamol 24-hour cap (4 g, tightened to 2 g for low weight or
+liver risk), metformin
 blocked at eGFR < 30, methotrexate blocked on a daily schedule (weekly
 only), insulin held at glucose < 3.9 mmol/L, the opioid +
 benzodiazepine combination block, and the paediatric paracetamol
@@ -99,6 +126,12 @@ SCHED_FIFO priority 20 over native message passing. Full logs in
 | Audit trail | 83 decision-log entries, every one stamped mode `qnx` — including the check that was in flight when the pump died ([decision_log.jsonl](evidence/decision_log.jsonl)) |
 | Resource manager | guardian serving at `/dev/medcircuit` (`crw-rw-rw-`); pump `--resmgr` ran all ten proposals with the same verdicts; a shell holding the device open got the full JSON verdicts (metformin eGFR 29 → **BLOCK**, 30 → **PASS**); 13 decision-log entries written by the resmgr path ([07](evidence/07_resmgr.txt)) |
 
+Evidence 01 to 08 above was captured before SLM, secpol and the
+kernel trace were added. Those three, the fail-closed hold and the
+benchmark under CPU load are built and host-tested; their QNX capture
+is the recorded demo run, and the logs will be added here as evidence
+09 onward.
+
 (Bench max-column spikes are QEMU/TCG scheduling noise on the host, not
 evaluation time — the averages and p99 are the determinism story.)
 
@@ -122,11 +155,19 @@ make qnx                               # build/x86_64/... via qcc
 
 Then follow **[RUN_ON_QNX.md](RUN_ON_QNX.md)** — the step-by-step
 runbook for the QEMU x86_64 target, including the evidence-capture
-sequence above. **[DESIGN.md](DESIGN.md)** gives the design rationale
-and the claim discipline: what is implemented vs. what is named as a
-productisation step (a secpol confinement policy is *not* claimed;
-the `/dev/medcircuit` resource-manager front-end *is* implemented —
-see the evidence table).
+sequence above. The boot image builds with one script:
+
+```sh
+cd image/
+./build.sh plain            # SLM launch, no policy
+./build.sh open             # policy generation pass
+./build.sh secure           # enforce image/medcircuit.policy.txt
+./run_qemu.sh               # boot, console saved to console.log
+```
+
+**[DESIGN.md](DESIGN.md)** gives the design rationale and the claim
+discipline: what is implemented, what has been run on QNX, and what is
+named as a productisation step.
 
 ## Why C, not Python, on the device
 
@@ -145,12 +186,16 @@ implementation instead of diluting it.
 | `tap02.c` / `tap02.h` | Portable C99 TAP-02 netlist evaluator |
 | `rules_data.h` | Generated: the 12 rules' netlists + field tables (718 gates) |
 | `gen_rules.py` | Generator for `rules_data.h` from the rule artefacts |
-| `pump.c` | Simulated infusion pump (device process) + supervisor |
+| `pump.c` | Simulated infusion pump (device process): service mode for SLM, fail-closed hold, legacy supervisor |
 | `remote_guardian.py` | Guardian-interface client for the daemon |
 | `web_server_qnx.py` | Clinician UI backed by the daemon |
 | `run_demo.sh` | The demo sequence (host or QNX) |
 | `medcircuit.build` | How MedCircuit ships as a QNX image (spec) |
-| `image/` | Full `mkqnximage` boot-image project: guardian + pump baked in, guardian autostarts on boot |
+| `image/` | Full `mkqnximage` boot-image project: `build.sh` (plain, open or secure), `run_qemu.sh`, `extract_policy.sh`, and `target/` scripts (`medcircuit-start.sh` writes the SLM config; `pumpctl`; `mc-trace-crash.sh`; `mc-fake-guardian.sh`) |
+| `docs/IMPACT.md` | Rule-to-error table with sources, hazard table, why a proven circuit beats a drug library |
+| `docs/architecture.svg` | Architecture diagram |
+| `docs/VIDEO_SCRIPT.md` | The demo video script and what is on screen for each part |
+| `docs/RUN_SHEET.md` | Exact commands for recording the QEMU run |
 | `tests/` | C-vs-Python equivalence harness + latest results |
 | `evidence/` | Logs from the on-QNX evidence runs (incl. `08_boot_image.txt`, the boot-image capture) |
 | `DESIGN.md` | Design rationale, criteria map, claim discipline |

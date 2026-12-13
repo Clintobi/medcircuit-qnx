@@ -31,11 +31,25 @@
  *                   filesystem path, usable from any language or a
  *                   shell) differs.
  *   --supervise     supervise a child pump process; restart it after a
- *                   crash, resuming at the next proposal.
+ *                   crash, resuming at the next proposal. (Legacy demo
+ *                   supervisor; the boot image uses QNX's System Launch
+ *                   and Monitor, slm, instead: see --service.)
+ *   --service       run as a long-lived device service, the way the boot
+ *                   image launches it under slm. The pump waits for the
+ *                   guardian, then for commands from `pumpctl` (a command
+ *                   file), and never changes a dose without a verdict:
+ *                   if the guardian is unreachable it holds and retries
+ *                   (fail-closed). Faults are armed one-shot through a
+ *                   fault file, so when slm restarts the crashed pump
+ *                   with the same arguments it does not crash again; an
+ *                   interrupted programming run resumes at the proposal
+ *                   that was in flight.
+ *   --console PATH  (service mode) append all output to PATH as well, so
+ *                   a shell can follow it with `tail -f`.
  *
- * In a product image the supervisor's role is played by QNX's High
- * Availability Manager (ham) or a watchdog resource manager; here it is
- * a plain fork/wait loop so the mechanism is visible on screen.
+ * In the boot image, slm plays the supervisor's role for both
+ * processes: it restarts the pump after a device crash, and restarts
+ * the guardian itself if the guardian is ever killed.
  *
  * Exit status: 0 if every proposal's verdict matched its expectation.
  */
@@ -91,6 +105,21 @@ static int transport_open(void)
 #else
     (void)g_coid;
     return 0;  /* TCP connects per request below */
+#endif
+}
+
+static void transport_close(void)
+{
+    if (g_use_resmgr) {
+        if (g_resmgr_fd >= 0)
+            close(g_resmgr_fd);
+        g_resmgr_fd = -1;
+        return;
+    }
+#ifdef __QNX__
+    if (g_coid != -1)
+        name_close(g_coid);
+    g_coid = -1;
 #endif
 }
 
@@ -217,6 +246,84 @@ static int transport_roundtrip(const char *request, char *reply, size_t replyn)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fail-closed round trip (service mode)                               */
+
+static int g_service = 0;
+static int g_color = 0;
+
+/* Verdict as shown on screen: red BLOCK, green PASS when --color. */
+static const char *paint(const char *verdict, char *buf, size_t n)
+{
+    if (!g_color)
+        return verdict;
+    if (strcmp(verdict, "BLOCK") == 0)
+        snprintf(buf, n, "\033[1;31mBLOCK\033[0m");
+    else if (strcmp(verdict, "PASS") == 0)
+        snprintf(buf, n, "\033[1;32mPASS\033[0m");
+    else
+        return verdict;
+    return buf;
+}
+static const char *g_fault_path = "/tmp/medcircuit_pump.fault";
+
+static void sleep_ms(long ms)
+{
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (ms % 1000) * 1000000L;
+    nanosleep(&ts, NULL);
+}
+
+/* Keep asking until a verdict arrives. While there is no verdict the
+ * pump changes nothing: it prints HOLD once a second and reconnects to
+ * the guardian's name, which reappears when slm restarts the guardian. */
+static int failclosed_roundtrip(const char *request, char *reply, size_t replyn)
+{
+    int held = 0;
+    for (;;) {
+        if (transport_roundtrip(request, reply, replyn) == 0) {
+            if (held) {
+                printf("[PUMP] guardian link restored after %d s on hold; "
+                       "the dose change was never applied without a verdict\n",
+                       held);
+                fflush(stdout);
+            }
+            return 0;
+        }
+        held++;
+        printf("[PUMP] HOLD: no verdict from the guardian. Dose not changed "
+               "(fail-closed). Retrying (%d s)\n", held);
+        fflush(stdout);
+        transport_close();
+        sleep_ms(1000);
+        (void)transport_open();
+    }
+}
+
+/* One-shot fault injection: the fault file holds "at N" or "mid N".
+ * It is deleted the moment it fires, so a restarted pump (same
+ * arguments under slm) runs clean. Returns 'a', 'm' or 0. */
+static int take_fault(int num)
+{
+    FILE *f = fopen(g_fault_path, "r");
+    char kind[16];
+    int n = 0;
+    int hit = 0;
+    if (!f)
+        return 0;
+    if (fscanf(f, "%15s %d", kind, &n) == 2 && n == num) {
+        if (strcmp(kind, "at") == 0)
+            hit = 'a';
+        else if (strcmp(kind, "mid") == 0)
+            hit = 'm';
+    }
+    fclose(f);
+    if (hit)
+        unlink(g_fault_path);
+    return hit;
+}
+
+/* ------------------------------------------------------------------ */
 /* Scenarios                                                           */
 
 typedef struct {
@@ -291,25 +398,41 @@ static void extract_latency(const char *reply, char *out, size_t n)
     out[i] = '\0';
 }
 
+/* State file: "<last completed proposal> <run in progress 0|1>". */
+static int g_running_flag = 0;
+
 static void write_state(const char *path, int step_done)
 {
     FILE *f = fopen(path, "w");
     if (f) {
-        fprintf(f, "%d\n", step_done);
+        fprintf(f, "%d %d\n", step_done, g_running_flag);
+        fclose(f);
+    } else {
+        fprintf(stderr, "[PUMP] warning: cannot write state file %s (%s)\n",
+                path, strerror(errno));
+    }
+}
+
+static int read_state_full(const char *path, int *running)
+{
+    FILE *f = fopen(path, "r");
+    int v = 0, r = 0;
+    if (f) {
+        int got = fscanf(f, "%d %d", &v, &r);
+        if (got < 1)
+            v = 0;
+        if (got < 2)
+            r = 0;
         fclose(f);
     }
+    if (running)
+        *running = r;
+    return v;
 }
 
 static int read_state(const char *path)
 {
-    FILE *f = fopen(path, "r");
-    int v = 0;
-    if (f) {
-        if (fscanf(f, "%d", &v) != 1)
-            v = 0;
-        fclose(f);
-    }
-    return v;
+    return read_state_full(path, NULL);
 }
 
 /* Run proposals [from_step, N_STEPS). crash_at / crash_mid are 1-based
@@ -324,6 +447,11 @@ static int run_steps(int from_step, int crash_at, int crash_mid,
         char reply[REPLY_MAX];
         char verdict[32], lat[32];
         int num = i + 1;
+        int fault = g_service ? take_fault(num) : 0;
+        if (fault == 'm')
+            crash_mid = num;
+        if (fault == 'a')
+            crash_at = num;
         printf("[PUMP %d/%d] %s\n", num, (int)N_STEPS, s->device_says);
         fflush(stdout);
         if (crash_mid == num) {
@@ -346,13 +474,19 @@ static int run_steps(int from_step, int crash_at, int crash_mid,
             }
             abort();
         }
-        if (transport_roundtrip(s->request, reply, sizeof reply) != 0) {
+        if (g_service) {
+            (void)failclosed_roundtrip(s->request, reply, sizeof reply);
+        } else if (transport_roundtrip(s->request, reply, sizeof reply) != 0) {
             printf("[PUMP] !! no reply from guardian\n");
             return 2;
         }
         extract_verdict(reply, verdict, sizeof verdict);
         extract_latency(reply, lat, sizeof lat);
-        printf("[GUARDIAN] %s  (engine eval: %s us)\n", verdict, lat);
+        {
+            char pb[48];
+            printf("[GUARDIAN] %s  (engine eval: %s us)\n",
+                   paint(verdict, pb, sizeof pb), lat);
+        }
         if (strcmp(verdict, s->expect) != 0) {
             printf("[PUMP] !! verdict mismatch: expected %s\n", s->expect);
             mismatches++;
@@ -373,9 +507,135 @@ static int run_steps(int from_step, int crash_at, int crash_mid,
     return mismatches ? 1 : 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Service mode: the pump as a long-lived device process under slm.    */
+
+static const char *g_cmd_path = "/tmp/medcircuit_pump.cmd";
+
+static int take_command(char *out, size_t n)
+{
+    FILE *f = fopen(g_cmd_path, "r");
+    size_t l;
+    if (!f)
+        return 0;
+    if (!fgets(out, (int)n, f))
+        out[0] = '\0';
+    fclose(f);
+    unlink(g_cmd_path);
+    l = strlen(out);
+    while (l > 0 && (out[l - 1] == '\n' || out[l - 1] == '\r' || out[l - 1] == ' '))
+        out[--l] = '\0';
+    return 1;
+}
+
+static void service_run(const char *state_path, int resume)
+{
+    int running = 0;
+    int done = read_state_full(state_path, &running);
+    int rc;
+    if (!resume || done >= (int)N_STEPS)
+        done = 0;
+    g_running_flag = 1;
+    write_state(state_path, done);
+    if (resume)
+        printf("[PUMP] resuming the interrupted programming run at proposal %d\n",
+               done + 1);
+    else
+        printf("[PUMP] programming run: %d proposals, each must clear the guardian\n",
+               (int)N_STEPS);
+    fflush(stdout);
+    rc = run_steps(done, 0, 0, state_path);
+    g_running_flag = 0;
+    write_state(state_path, (int)N_STEPS);
+    printf("[PUMP] programming run complete (%s)\n",
+           rc == 0 ? "every verdict as expected" : "VERDICT MISMATCH");
+    fflush(stdout);
+}
+
+/* Re-check the standing order once a second, N times: the visible
+ * heartbeat used to show what the pump does while the guardian is
+ * down (it holds) and when it comes back (it resumes). */
+static void service_watch(int n)
+{
+    static const char *req = "check rule06_insulin_hypoglycaemia glucose_tenths=3.1";
+    int k;
+    printf("[PUMP] watch: re-checking the standing insulin order once a second (%d checks)\n", n);
+    fflush(stdout);
+    for (k = 1; k <= n; k++) {
+        char reply[REPLY_MAX], verdict[32], lat[32];
+        (void)failclosed_roundtrip(req, reply, sizeof reply);
+        extract_verdict(reply, verdict, sizeof verdict);
+        extract_latency(reply, lat, sizeof lat);
+        {
+            char pb[48];
+            printf("[PUMP watch %d/%d] insulin increase at glucose 3.1 -> [GUARDIAN] %s  (engine eval: %s us)\n",
+                   k, n, paint(verdict, pb, sizeof pb), lat);
+        }
+        fflush(stdout);
+        sleep_ms(1000);
+    }
+    printf("[PUMP] watch complete\n");
+    fflush(stdout);
+}
+
+static int service_main(const char *state_path)
+{
+    int running = 0;
+    int waited = 0;
+    char cmd[128];
+
+    printf("[PUMP] device service started (pid %d); connecting to the guardian\n",
+           (int)getpid());
+    fflush(stdout);
+    while (transport_open() != 0) {
+        waited++;
+        printf("[PUMP] HOLD: guardian not available. No dose changes until it is (%d s)\n",
+               waited);
+        fflush(stdout);
+        sleep_ms(1000);
+    }
+    printf("[PUMP] infusion pump online; guardian link established (%s)\n",
+           g_use_resmgr ? "/dev/medcircuit resource manager" :
+#ifdef __QNX__
+           "QNX native message passing"
+#else
+           "TCP (host test transport)"
+#endif
+    );
+    fflush(stdout);
+
+    (void)read_state_full(state_path, &running);
+    if (running)
+        service_run(state_path, 1);
+    printf("[PUMP] ready for programming (pumpctl run | watch N | crash-at N | crash-mid N)\n");
+    fflush(stdout);
+
+    for (;;) {
+        if (take_command(cmd, sizeof cmd)) {
+            if (strcmp(cmd, "run") == 0) {
+                service_run(state_path, 0);
+            } else if (strncmp(cmd, "watch", 5) == 0) {
+                int n = atoi(cmd + 5);
+                service_watch(n > 0 ? n : 10);
+            } else if (strcmp(cmd, "reset") == 0) {
+                g_running_flag = 0;
+                write_state(state_path, 0);
+                printf("[PUMP] state reset\n");
+                fflush(stdout);
+            } else if (cmd[0]) {
+                printf("[PUMP] unknown command '%s'\n", cmd);
+                fflush(stdout);
+            }
+        }
+        sleep_ms(200);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    int crash_at = 0, crash_mid = 0, supervise = 0;
+    int crash_at = 0, crash_mid = 0, supervise = 0, service = 0;
+    const char *console_path = NULL;
     int from_step = 0;
     const char *state_path = "pump_state.txt";
     int i;
@@ -395,9 +655,36 @@ int main(int argc, char **argv)
             strncpy(g_addr, argv[++i], sizeof g_addr - 1);
         } else if (strcmp(argv[i], "--state") == 0 && i + 1 < argc)
             state_path = argv[++i];
+        else if (strcmp(argv[i], "--service") == 0)
+            service = 1;
+        else if (strcmp(argv[i], "--color") == 0)
+            g_color = 1;
+        else if (strcmp(argv[i], "--no-color") == 0)
+            g_color = -1;
+        else if (strcmp(argv[i], "--console") == 0 && i + 1 < argc)
+            console_path = argv[++i];
+        else if (strcmp(argv[i], "--cmd") == 0 && i + 1 < argc)
+            g_cmd_path = argv[++i];
+        else if (strcmp(argv[i], "--fault") == 0 && i + 1 < argc)
+            g_fault_path = argv[++i];
+    }
+    if (service) {
+        g_service = 1;
+        g_color = g_color < 0 ? 0 : 1;   /* service output is for a live screen */
+        if (strcmp(state_path, "pump_state.txt") == 0)
+            state_path = "/tmp/medcircuit_pump.state";
+        if (console_path) {
+            if (!freopen(console_path, "a", stdout))
+                perror("freopen(--console)");
+        }
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        signal(SIGPIPE, SIG_IGN);
+        return service_main(state_path);
     }
     if (from_step < 0)
         from_step = 0;
+    if (g_color < 0)
+        g_color = 0;
 
     if (supervise) {
         /* Supervisor: run the pump as a child; if it crashes, restart

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333"/></marker>
+  </defs>
+  <rect x="0" y="0" width="900" height="520" fill="#ffffff"/>
+  <!-- QNX box -->
+  <rect x="20" y="20" width="860" height="400" rx="12" fill="#f4f6fa" stroke="#5b6b85" stroke-width="2"/>
+  <text x="40" y="48" font-size="18" font-weight="bold" fill="#2b3a55">QNX 8.0 (procnto microkernel)</text>
+  <!-- SLM -->
+  <rect x="320" y="70" width="260" height="60" rx="8" fill="#e8eefc" stroke="#3a5bbf"/>
+  <text x="450" y="96" text-anchor="middle" font-weight="bold">slm (System Launch and Monitor)</text>
+  <text x="450" y="116" text-anchor="middle" font-size="12">starts guardian, then pump; restarts either</text>
+  <!-- secpol band -->
+  <rect x="40" y="160" width="820" height="160" rx="8" fill="none" stroke="#b5832b" stroke-dasharray="6 4"/>
+  <text x="52" y="180" font-size="12" fill="#8a5d10">secpol: each process runs as its own type; only medcircuit_guardian_t may attach "medcircuit/guardian"</text>
+  <!-- pump -->
+  <rect x="70" y="200" width="230" height="100" rx="8" fill="#fff4e5" stroke="#c77d00"/>
+  <text x="185" y="228" text-anchor="middle" font-weight="bold">medcircuit_pump</text>
+  <text x="185" y="248" text-anchor="middle" font-size="12">type medcircuit_pump_t</text>
+  <text x="185" y="266" text-anchor="middle" font-size="12">proposes each dose change</text>
+  <text x="185" y="284" text-anchor="middle" font-size="12">no verdict = HOLD, no change</text>
+  <!-- guardian -->
+  <rect x="600" y="200" width="230" height="100" rx="8" fill="#e7f6ec" stroke="#2e8b57"/>
+  <text x="715" y="228" text-anchor="middle" font-weight="bold">medcircuit_guardian</text>
+  <text x="715" y="248" text-anchor="middle" font-size="12">type medcircuit_guardian_t</text>
+  <text x="715" y="266" text-anchor="middle" font-size="12">12 proven rule circuits, 718 gates</text>
+  <text x="715" y="284" text-anchor="middle" font-size="12">SCHED_FIFO priority 20</text>
+  <!-- arrows pump<->guardian -->
+  <line x1="300" y1="235" x2="598" y2="235" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <text x="449" y="227" text-anchor="middle" font-size="12">MsgSend: check request</text>
+  <line x1="598" y1="268" x2="302" y2="268" stroke="#333" stroke-width="2" marker-end="url(#a)"/>
+  <text x="449" y="286" text-anchor="middle" font-size="12">MsgReply: PASS or BLOCK</text>
+  <!-- slm arrows -->
+  <line x1="380" y1="130" x2="230" y2="198" stroke="#3a5bbf" stroke-width="1.5" marker-end="url(#a)"/>
+  <line x1="520" y1="130" x2="670" y2="198" stroke="#3a5bbf" stroke-width="1.5" marker-end="url(#a)"/>
+  <!-- log -->
+  <rect x="600" y="340" width="230" height="56" rx="8" fill="#ffffff" stroke="#5b6b85"/>
+  <text x="715" y="364" text-anchor="middle" font-weight="bold">/data/decision_log.jsonl</text>
+  <text x="715" y="382" text-anchor="middle" font-size="12">on-device audit trail</text>
+  <line x1="715" y1="300" x2="715" y2="338" stroke="#333" stroke-width="1.5" marker-end="url(#a)"/>
+  <!-- tracelogger -->
+  <rect x="70" y="340" width="230" height="56" rx="8" fill="#ffffff" stroke="#5b6b85"/>
+  <text x="185" y="364" text-anchor="middle" font-weight="bold">tracelogger</text>
+  <text x="185" y="382" text-anchor="middle" font-size="12">kernel trace of the pump crash</text>
+  <!-- outside -->
+  <rect x="20" y="440" width="860" height="60" rx="10" fill="#fafafa" stroke="#999"/>
+  <text x="450" y="466" text-anchor="middle" font-weight="bold">Before shipping: rules in a clinical DSL, compiled to NAND circuits, proven with Z3</text>
+  <text x="450" y="486" text-anchor="middle" font-size="12">C engine matches the proven reference on 478,467 test vectors, zero mismatches</text>
+</svg>

@@ -51,6 +51,7 @@
 #include <errno.h>
 #include <math.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -561,13 +562,74 @@ static int cmp_u64(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-static int mode_bench(int iters)
+/* Background CPU load for `bench --load N`: N threads that spin at
+ * priority 10, round-robin (the default priority of ordinary QNX
+ * processes, including the shell). With --rt-prio 20 the benchmark
+ * thread sits above them under SCHED_FIFO; without it, it competes. */
+static volatile int g_hog_stop = 0;
+
+static void *hog_thread(void *unused)
+{
+    volatile unsigned long spin = 0;
+    (void)unused;
+    while (!g_hog_stop)
+        spin++;
+    return NULL;
+}
+
+static int start_load(int n, pthread_t *th)
+{
+    int k, started = 0;
+    for (k = 0; k < n; k++) {
+        pthread_attr_t attr;
+        struct sched_param sp;
+        pthread_attr_init(&attr);
+        pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+        pthread_attr_setschedpolicy(&attr, SCHED_RR);
+        memset(&sp, 0, sizeof sp);
+        sp.sched_priority = 10;
+        pthread_attr_setschedparam(&attr, &sp);
+        if (pthread_create(&th[started], &attr, hog_thread, NULL) == 0) {
+            started++;
+        } else {
+            pthread_attr_t plain;
+            pthread_attr_init(&plain);
+            if (pthread_create(&th[started], &plain, hog_thread, NULL) == 0)
+                started++;
+            pthread_attr_destroy(&plain);
+        }
+        pthread_attr_destroy(&attr);
+    }
+    return started;
+}
+
+static void apply_rt_prio(int rt_prio);
+
+static int mode_bench(int iters, int load, int rt_prio)
 {
     int i, it;
     struct utsname un;
+    pthread_t hogs[64];
+    int nhogs = 0;
     uname(&un);
+    if (load > 64)
+        load = 64;
+    if (rt_prio > 0)
+        apply_rt_prio(rt_prio);
+    if (load > 0) {
+        nhogs = start_load(load, hogs);
+        {
+            struct timespec ts = { 0, 100 * 1000 * 1000 };
+            nanosleep(&ts, NULL);
+        }
+    }
     printf("MedCircuit guardian benchmark — %s %s (%s), %d iterations/rule\n",
            un.sysname, un.release, un.machine, iters);
+    if (load > 0)
+        printf("CPU load: %d busy threads at priority 10 (round-robin). "
+               "Benchmark thread: %s\n", nhogs,
+               rt_prio > 0 ? "SCHED_FIFO real-time priority (see --rt-prio)"
+                           : "default priority, competing with the load");
     printf("%-38s %6s %10s %10s %10s %10s\n", "rule", "gates", "min_us", "avg_us", "p99_us", "max_us");
     for (i = 0; i < MC_RULE_COUNT; i++) {
         const mc_rule_t *r = &MC_RULES[i];
@@ -598,6 +660,12 @@ static int mode_bench(int iters)
                times[(iters * 99) / 100] / 1000.0,
                times[iters - 1] / 1000.0);
         free(times);
+    }
+    if (nhogs > 0) {
+        int k;
+        g_hog_stop = 1;
+        for (k = 0; k < nhogs; k++)
+            pthread_join(hogs[k], NULL);
     }
     printf("\nEvaluation is allocation-free and touches no I/O: average time\n"
            "scales with gate count alone (largest rule: 543 gates). The\n"
@@ -856,7 +924,15 @@ static int mode_serve_native(int rt_prio)
     apply_rt_prio(rt_prio);
     na = name_attach(NULL, "medcircuit/guardian", 0);
     if (!na) {
-        perror("name_attach");
+        int e = errno;
+        fprintf(stderr, "medcircuit_guardian: REFUSED: could not register the "
+                        "name 'medcircuit/guardian': %s\n", strerror(e));
+        if (e == EPERM || e == EACCES)
+            fprintf(stderr, "medcircuit_guardian: the QNX security policy does "
+                            "not let this process type attach that name\n");
+        else if (e == EEXIST || e == EBUSY)
+            fprintf(stderr, "medcircuit_guardian: another guardian already "
+                            "holds that name\n");
         return 1;
     }
     fprintf(stderr, "medcircuit_guardian serving natively as "
@@ -1152,7 +1228,7 @@ static void usage(FILE *f)
         "usage:\n"
         "  medcircuit_guardian [--log PATH] check <rule> field=value...\n"
         "  medcircuit_guardian [--log PATH] selftest\n"
-        "  medcircuit_guardian [--log PATH] bench [iterations]\n"
+        "  medcircuit_guardian [--log PATH] [--rt-prio N] bench [iterations] [--load N]\n"
         "  medcircuit_guardian [--log PATH] [--rt-prio N] serve <port>\n"
         "  medcircuit_guardian [--log PATH] [--rt-prio N] serve-native  (QNX only)\n"
         "  medcircuit_guardian [--log PATH] [--rt-prio N] serve-resmgr  (QNX only)\n"
@@ -1207,8 +1283,18 @@ int main(int argc, char **argv)
         return mode_selftest();
     if (strcmp(mode, "evalbatch") == 0)
         return mode_evalbatch();
-    if (strcmp(mode, "bench") == 0)
-        return mode_bench(argi < argc ? atoi(argv[argi]) : 20000);
+    if (strcmp(mode, "bench") == 0) {
+        int iters = 20000, load = 0;
+        for (; argi < argc; argi++) {
+            if (strcmp(argv[argi], "--load") == 0 && argi + 1 < argc)
+                load = atoi(argv[++argi]);
+            else
+                iters = atoi(argv[argi]);
+        }
+        if (iters < 100)
+            iters = 100;
+        return mode_bench(iters, load, rt_prio);
+    }
     if (strcmp(mode, "serve") == 0) {
         if (argi >= argc) {
             usage(stderr);
