@@ -1,0 +1,21 @@
+#!/bin/sh
+# pumpctl: the nurse's console for the MedCircuit pump service.
+#   pumpctl run            programme the ten scripted proposals
+#   pumpctl watch [N]      re-check the standing insulin order N times
+#   pumpctl crash-at N     arm a one-shot crash after proposal N
+#   pumpctl crash-mid N    arm a one-shot crash with proposal N in flight
+#   pumpctl reset          forget an interrupted run
+#   pumpctl log            follow the pump's output (Ctrl-C to stop)
+CMD=/tmp/medcircuit_pump.cmd
+FAULT=/tmp/medcircuit_pump.fault
+send() { echo "$*" > $CMD.new && mv $CMD.new $CMD; }
+case "$1" in
+    run|reset)  send "$1" ;;
+    watch)      send "watch ${2:-10}" ;;
+    crash-at)   [ -n "$2" ] || { echo "usage: pumpctl crash-at N"; exit 2; }
+                echo "at $2" > $FAULT; echo "armed: pump crashes after proposal $2 of the next run" ;;
+    crash-mid)  [ -n "$2" ] || { echo "usage: pumpctl crash-mid N"; exit 2; }
+                echo "mid $2" > $FAULT; echo "armed: pump crashes with proposal $2 in flight on the next run" ;;
+    log)        exec tail -f /data/pump.log ;;
+    *)          sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

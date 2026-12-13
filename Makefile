@@ -27,8 +27,14 @@ PUMP_SRC := pump.c
 
 all: host
 
+# rules_data.h is generated from the MedCircuit rule artefacts and is
+# committed, so a fresh clone of this repository builds as is. The
+# regeneration rule only applies inside the full MedCircuit tree,
+# where the artefacts exist one level up.
+ifneq ($(wildcard ../build/rule01_paracetamol_cap.json),)
 rules_data.h: gen_rules.py ../build/rule01_paracetamol_cap.json ../compiler/examples/rule01_paracetamol_cap.json
 	python3 gen_rules.py
+endif
 
 $(HOSTDIR)/medcircuit_guardian: $(GUARDIAN_SRC) tap02.h rules_data.h
 	mkdir -p $(HOSTDIR)
