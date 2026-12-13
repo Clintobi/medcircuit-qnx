@@ -38,7 +38,7 @@ real-time services and security policies.
 | Design | A clinician-readable story on screen: device proposes → guardian answers → log grows. The stock clinician UI runs against the daemon unchanged, badge showing mode `qnx` | Demo video sequence; UI screenshots |
 | Potential Impact | Medication errors are a leading cause of preventable patient harm; infusion devices are exactly where dose errors reach the patient. A verified, offline, on-device veto is deployable where cloud checks are not (wards with poor connectivity, low-resource settings) | The scenario set is drawn from real high-alert medication classes: insulin, opioids, methotrexate, paracetamol |
 | Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. AI-era framing: apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/` |
-| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; boot integration ✓ — a full `mkqnximage` disk image that boots with the guardian already running (autostarted from `post_startup.sh`, decision log on the data partition; the pump is deliberately not autostarted, and nothing supervises the guardian in the image — no ham policy is claimed); resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. Secpol: **not claimed** — a secpol confinement policy for the guardian is named as a productisation step, not an implemented feature | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build` + `image/` (the boot-image spec and project); boot capture in `evidence/08_boot_image.txt`; resmgr run in `evidence/07_resmgr.txt` |
+| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; boot integration ✓ — a full `mkqnximage` disk image that boots with the guardian already running (SLM starts the guardian, waits for its name, then starts the pump, and restarts either on exit; decision log on the data partition); resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. secpol ✓ built: `image/build.sh open` generates a policy from a full demo run, `build.sh secure` enforces it; guardian and pump run as their own types and a process of the pump's type is refused the guardian's name; kernel trace ✓ built: `tracelogger` captures the pump crash with a check in flight. SLM, secpol and the trace are host-tested only; their first run on the real SDP is the recorded demo run (evidence 09 onward) | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build` + `image/` (the boot-image spec and project); boot capture in `evidence/08_boot_image.txt`; resmgr run in `evidence/07_resmgr.txt` |
 
 ## Architecture decisions (and the evidence for each)
 
@@ -83,9 +83,17 @@ partition, guardian autostarting on boot (evidence
 autostarted guardian serving a full pump run, decision log written to
 `/data`).
 
-Named honestly as *not* implemented: a secpol security policy,
-ham-based supervision (the demo supervisor shows the same restart
-contract in miniature), and any hardware target beyond QEMU x86_64.
+Built on the `qnx-slm-secpol-trace` branch and host-tested, with the
+first QNX run still to capture: SLM launch and restart of guardian and
+pump (replacing the shell supervisor in the image), the open and
+secure secpol image modes and the policy, the kernel trace of the pump
+crash, the fail-closed hold when the guardian is gone, and the
+benchmark under CPU load. Until that run is in `evidence/`, these are
+"built", not "shown on QNX".
+
+Named honestly as *not* implemented: adaptive partitioning, and any
+hardware target beyond QEMU x86_64. The legacy `--supervise` path in
+`pump.c` remains for host demos.
 
 ## The significant update (for the submission form)
 

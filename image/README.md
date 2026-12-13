@@ -23,37 +23,61 @@ startup; the pump is run from the shell when you are ready.
 Everything else in the image is the stock SDP 8.0 QEMU reference
 image (x86_64) that `mkqnximage` generates.
 
-## What autostart does — and does not — do
+## What starts at boot
 
-- **Does:** the safety process is running before any device process
-  exists; no shell command starts it. `pidin arg` right after boot
-  shows it, and a plain `medcircuit_pump` run is served by it
-  (evidence: `evidence/08_boot_image.txt`).
-- **Does not:** start the pump (it is the interactive demo driver),
-  start the resource-manager front-end (start `serve-resmgr` by hand
-  if you want `/dev/medcircuit`), or supervise the guardian — there
-  is no ham policy in this image, so if the guardian exits it stays
-  down until reboot. Supervision and a secpol policy are
-  productisation steps, named as such in `DESIGN.md`.
+`post_start.custom` runs `medcircuit-start.sh`, which writes an SLM
+configuration and starts `slm`:
+
+1. **guardian** (`--rt-prio 20 serve-native`, log on `/data`). SLM
+   waits for `/dev/name/local/medcircuit/guardian` before going on, and
+   restarts the guardian if it exits.
+2. **pump** in service mode (`--service --console /data/pump.log`),
+   started only after the guardian is up, restarted if it exits.
+   Drive it with `pumpctl run | watch N | crash-at N | crash-mid N |
+   reset | log`. If the guardian is gone the pump prints HOLD and
+   changes nothing.
+
+If `slm` is missing from the image, the script falls back to shell
+restart loops and says so.
 
 ## Build
 
+One script does it, from a shell with the SDP environment sourced:
+
 ```sh
 source /path/to/qnx800/qnxsdp-env.sh
-cd qnx/ && make qnx            # binaries in build/x86_64/
 cd image/
-mkqnximage --type=qemu --noprompt          # first build (scaffolds local/)
-# (the local/snippets/*.custom files in this repo are already written;
-#  on a fresh scaffold, copy them in before building)
-mkqnximage --type=qemu --noprompt --clean  # rebuild after changes
+./build.sh plain     # SLM launch, no security policy
+./build.sh open      # secpol policy generation (see below)
+./build.sh secure    # enforce medcircuit.policy.txt
 ```
 
-Output: `output/ifs.bin` (boot image) and `output/disk-qemu.vmdk`
-(disk image; a small descriptor pointing at `output/disk-qemu`).
+It builds the binaries, bundles `slm`, `on`, `tracelogger` and
+`traceprinter` from the SDP target if they are not already in the
+stock image, writes the snippets, and runs `mkqnximage --clean`.
+Output: `output/ifs.bin` and `output/disk-qemu.vmdk`.
+
+### secpol in two passes
+
+1. `./build.sh open`, then `./run_qemu.sh`, and run the whole demo once
+   (`pumpctl run`, `pumpctl watch 5`, `mc-trace-crash.sh 5`, the bench
+   commands). **Do not** run `mc-fake-guardian.sh` in this pass, or the
+   policy would learn to allow it.
+2. At the QNX shell:
+   `echo ==MC-POLICY-BEGIN==; cat /dev/secpolgenerate/policy; echo ==MC-POLICY-END==`
+   then quit QEMU (Ctrl-A X) and run
+   `./extract_policy.sh console.log medcircuit.policy.txt`.
+3. `./build.sh secure` and boot again. Now
+   `mc-fake-guardian.sh` should be refused.
+
+These steps are host-tested only. The first real run is the recorded
+demo run.
 
 ## Boot (headless, serial console)
 
 ```sh
+./run_qemu.sh      # the qemu command below, console saved to console.log
+# or by hand:
 qemu-system-x86_64 -machine pc -smp 2 --cpu max -m 1024 \
   -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
   -kernel output/ifs.bin \
