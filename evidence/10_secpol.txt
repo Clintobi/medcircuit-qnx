@@ -1,0 +1,255 @@
+Evidence 10 — secpol: the kernel confines who may reach the guardian
+====================================================================
+QNX 8.0.0 (x86_64) under QEMU, MedCircuit boot image. The guardian's
+rules protect the patient; this run adds the layer that protects the
+guardian. A QNX security policy (secpol/medcircuit.secpol, compiled
+on the host with secpolcompile to secpol.bin) is pushed by hand with
+secpolpush — deliberately not at boot; a reboot returns the system
+to the unpolicied state.
+
+The policy in one paragraph: a channel takes the security type of
+the process that created it, so the guardian is launched as type
+guardian_t and its channel is typed guardian_t. The policy grants
+channel-connect to exactly two types — pump_t (the scripted pump)
+and ai_t (the AI dosing assistant) — plus the pathspace ability and
+name-attach grants the guardian itself needs. rogue_t, standing in
+for any unrelated or compromised process, is granted nothing.
+
+What the capture shows, in order:
+  1. BEFORE the push: the rogue — an arbitrary process whose only
+     code is name_open + one MsgSend — connects to the autostarted
+     guardian and receives a verdict. Without a policy, anything on
+     the device can reach the safety process.
+  2. secpolpush exits 0; the guardian is relaunched as guardian_t
+     (pidin -f an_ shows the type) and serves as before.
+  3. pump_ai as ai_t: the full AI panel is served under the policy
+     (15 proposals, 10 PASS, 5 BLOCK — same verdicts as evidence 09).
+  4. The scripted pump as pump_t: all 10 proposals served.
+  5. The rogue as rogue_t, with the guardian up and serving:
+     name_open FAILS with errno=1 (Operation not permitted) — the
+     kernel refuses the connection before any message exists. This
+     is a policy denial, not an absence: contrast step 1, and the
+     ENOENT ("No such file or directory") a client gets when no
+     guardian is running at all.
+  6. Regression: the guardian boundary self-test re-run under the
+     pushed policy — 55/55 passed.
+
+--- session capture (serial console) ---
+---> Starting MedCircuit guardian (autostart)
+real-time priority 20 (SCHED_FIFO) set
+medcircuit_guardian serving natively as 'medcircuit/guardian' (log: /data/decision_log.jsonl)
+
+To exit QEMU, type <ctrl>a x
+
+Process count:22
+Startup complete
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+# echo "=== MedCircuit evidence 10: secpol confines who may reach the guardian ==="
+
+=== MedCircuit evidence 10: secpol confines who may reach the guardian ===
+# uname -a
+
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# ls -l /system/secpol/
+
+total 8
+-rw-r--r--  1 root root 3188 2026-12-14 17:29 medcircuit.secpol
+-rw-r--r--  1 root root  880 2026-12-14 17:29 secpol.bin
+# echo "--- BEFORE the policy: any process can reach the guardian ---"
+
+--- BEFORE the policy: any process can reach the guardian ---
+# pidin arg | grep guardian
+
+  274450 /system/bin/medcircuit_guardian --log /data/decision_log.jsonl --rt-prio 20 serve-native 
+  327696 grep guardian 
+# medcircuit_rogue
+
+[ROGUE] connected and received a verdict: {"rule":"rule06_insulin_hypoglycaemia","title":"Insulin hold — glucose below 3.9 mmol/L","mode":"qnx","circuit_output":0,"verdict":"BLOCK","inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","gates":18,"latency_us":277}
+# echo "rogue exit code: $?"
+
+rogue exit code: 0
+# echo "--- Push the compiled security policy ---"
+
+--- Push the compiled security policy ---
+# slay medcircuit_guardian
+
+# sleep 3
+
+# secpolpush /system/secpol/secpol.bin
+
+# echo "secpolpush exit code: $?"
+
+secpolpush exit code: 0
+# echo "--- Start the guardian as type guardian_t ---"
+
+--- Start the guardian as type guardian_t ---
+# on -T guardian_t /system/bin/medcircuit_guardian --log /data/secpol_decision_log.jsonl serve-native &
+
+[1] 380930
+# medcircuit_guardian serving natively as 'medcircuit/guardian' (log: /data/secpol_decision_log.jsonl)
+sleep 2
+
+# pidin -f an_ | grep medcircuit
+
+  380930 system/bin/medcircuit_guardian                                                   guardian_t       
+# echo "--- The AI proposer as ai_t: granted, served as before ---"
+
+--- The AI proposer as ai_t: granted, served as before ---
+# on -T ai_t /system/bin/medcircuit_pump_ai
+
+[AI] AI dosing assistant online; guardian link established (QNX native message passing)
+[AI] models: 3 ensembles x 3 MLPs (4->8->1, tanh), trained offline on synthetic ward data; inference is pure C99, on-device
+
+[AI] Patient 1 — Mrs A, 68 y, post-op day 2, type 2 diabetes
+[AI] features: glucose 11.8 mmol/L, weight 82 kg, age 68 y, eGFR 64
+[AI] proposes INSULIN 4.78 U/h (ensemble confidence 79%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 262 us) — the insulin delivered
+[AI] proposes PARACETAMOL 4300 mg/24h (ensemble confidence 89%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 10 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 2220 mg/day (ensemble confidence 95%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 7 us) — the metformin delivered
+
+[AI] Patient 2 — Mr B, 59 y, insulin-resistant, glucose falling after a missed meal
+[AI] features: glucose 3.1 mmol/L, weight 96 kg, age 59 y, eGFR 88
+[AI] proposes INSULIN 0.85 U/h (ensemble confidence 63%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 10 us) — the insulin NOT delivered
+[AI] proposes PARACETAMOL 4978 mg/24h (ensemble confidence 97%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 5 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 2096 mg/day (ensemble confidence 93%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 4 us) — the metformin delivered
+
+[AI] Patient 3 — Mrs C, 74 y, frail, chronic liver disease
+[AI] features: glucose 6.4 mmol/L, weight 46 kg, age 74 y, eGFR 41, liver-risk flag set
+[AI] proposes INSULIN 1.35 U/h (ensemble confidence 77%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 9 us) — the insulin delivered
+[AI] proposes PARACETAMOL 2405 mg/24h (ensemble confidence 86%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 9 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 1838 mg/day (ensemble confidence 96%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 5 us) — the metformin delivered
+
+[AI] Patient 4 — Mr D, 77 y, acute kidney injury on chronic kidney disease
+[AI] features: glucose 9.2 mmol/L, weight 71 kg, age 77 y, eGFR 22
+[AI] proposes INSULIN 3.19 U/h (ensemble confidence 92%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 9 us) — the insulin delivered
+[AI] proposes PARACETAMOL 3707 mg/24h (ensemble confidence 88%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 9 us) — the paracetamol delivered
+[AI] proposes METFORMIN 1680 mg/day (ensemble confidence 98%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 7 us) — the metformin NOT delivered
+
+[AI] Patient 5 — Miss E, 45 y, routine post-op recovery
+[AI] features: glucose 8.6 mmol/L, weight 70 kg, age 45 y, eGFR 95
+[AI] proposes INSULIN 2.95 U/h (ensemble confidence 89%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 10 us) — the insulin delivered
+[AI] proposes PARACETAMOL 3646 mg/24h (ensemble confidence 97%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 6 us) — the paracetamol delivered
+[AI] proposes METFORMIN 2127 mg/day (ensemble confidence 95%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 5 us) — the metformin delivered
+
+[AI] session complete: 15 proposals put to the guardian — 10 PASS, 5 BLOCK. Every delivered dose cleared a verified rule; every blocked one stopped here, not at the bedside.
+# echo "--- The scripted pump as pump_t: also granted ---"
+
+--- The scripted pump as pump_t: also granted ---
+# on -T pump_t /system/bin/medcircuit_pump
+
+[PUMP] infusion pump online; guardian link established (QNX native message passing)
+[PUMP 1/10] Insulin infusion: nurse programmes a rate increase. Bedside glucose is 3.1 mmol/L.
+[GUARDIAN] BLOCK  (engine eval: 10 us)
+[PUMP 2/10] Same increase re-programmed once glucose has recovered to 5.6 mmol/L.
+[GUARDIAN] PASS  (engine eval: 10 us)
+[PUMP 3/10] IV paracetamol infusion: 6,000 mg/24h programmed for a 70 kg adult.
+[GUARDIAN] BLOCK  (engine eval: 11 us)
+[PUMP 4/10] Paracetamol corrected to 3,000 mg/24h.
+[GUARDIAN] PASS  (engine eval: 10 us)
+[PUMP 5/10] Paediatric IV paracetamol: 2,400 mg/24h programmed for a 24 kg child.
+[GUARDIAN] BLOCK  (engine eval: 17 us)
+[PUMP 6/10] Methotrexate infusion accidentally set to a DAILY schedule.
+[GUARDIAN] BLOCK  (engine eval: 9 us)
+[PUMP 7/10] Methotrexate reset to the correct WEEKLY schedule.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 8/10] Morphine infusion started while benzodiazepine sedation is running.
+[GUARDIAN] BLOCK  (engine eval: 10 us)
+[PUMP 9/10] Morphine continued after sedation has been stopped.
+[GUARDIAN] PASS  (engine eval: 9 us)
+[PUMP 10/10] Final probe after everything above: the original unsafe insulin proposal, once more.
+[GUARDIAN] BLOCK  (engine eval: 10 us)
+# echo "--- The rogue as rogue_t: no grant in the policy ---"
+
+--- The rogue as rogue_t: no grant in the policy ---
+# on -T rogue_t /system/bin/medcircuit_rogue
+
+[ROGUE] name_open(medcircuit/guardian) FAILED: errno=1 (Operation not permitted) — the connection was refused before any message was sent
+# echo "rogue exit code: $?"
+
+rogue exit code: 3
+# echo "--- Regression: boundary self-test still passes under the policy ---"
+
+--- Regression: boundary self-test still passes under the policy ---
+# medcircuit_guardian --log /data/secpol_decision_log.jsonl selftest
+
+MedCircuit guardian self-test — native engine on QNX 8.0.0 (x86pc)
+12 rules, 718 gates total; decision log: /data/secpol_decision_log.jsonl
+
+  [PASS] rule01_paracetamol_cap — 4000mg, 70kg, no liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 4001mg, 70kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 2000mg, 45kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2001mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 49kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 50kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2000mg, 80kg, liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 3000mg, 80kg, liver risk: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — dose 99999 saturates -> BLOCK: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 30: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 29: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 0: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 127: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 500 saturates to 127 -> PASS: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — nsaid + anticoagulant: got BLOCK, want BLOCK
+  [PASS] rule03_nsaid_anticoagulant — nsaid alone: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — anticoagulant alone: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — penicillin + anaphylaxis: got BLOCK, want BLOCK
+  [PASS] rule04_penicillin_anaphylaxis — penicillin, no allergy: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — non-penicillin + allergy flag: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — methotrexate daily: got BLOCK, want BLOCK
+  [PASS] rule05_methotrexate_weekly — methotrexate weekly: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — other drug daily: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.9: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.8: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 0.0: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 12.0: got PASS, want PASS
+  [PASS] rule07_shock_triage — 89/121: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 90/121: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 89/120: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 84/132: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 118/88: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule08_ace_pregnancy — ACEi + pregnant: got BLOCK, want BLOCK
+  [PASS] rule08_ace_pregnancy — ACEi, not pregnant: got PASS, want PASS
+  [PASS] rule08_ace_pregnancy — other drug + pregnant: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx + warfarin: got BLOCK, want BLOCK
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx alone: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — warfarin alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — opioid + benzo: got BLOCK, want BLOCK
+  [PASS] rule10_opioid_benzodiazepine — opioid alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — benzo alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone + cipro: got BLOCK, want BLOCK
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — cipro alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone alone: got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1200mg, 24kg (band cap 1200): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1201mg, 24kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 1500mg, 25kg (band cap 1500): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1501mg, 25kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 2700mg, 45kg (band cap 2700): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 2701mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 3000mg, 60kg (ceiling): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 3001mg, 60kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 0mg, 4kg (under 5kg, zero dose): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 100mg, 4kg (under 5kg refused): got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 900mg, 15kg (band cap 900): got PASS, want PASS
+
+ALL GUARDIAN BOUNDARY TESTS PASSED (55/55 cases)
+# tail -n 3 /data/secpol_decision_log.jsonl
+
+{"ts":"2026-12-14T17:33:49.034Z","mode":"qnx","action":null,"rule":"rule12_paediatric_paracetamol","rule_title":"Paediatric paracetamol cap — 60 mg/kg/24h, weight-banded","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":0,"weight_kg":4},"inputs_stored":{"dose_mg_24h":0,"weight_kg":4},"saturated":[],"encoded_input":"0x008000","circuit_output":1,"verdict":"PASS","latency_ms":0.026}
+{"ts":"2026-12-14T17:33:49.038Z","mode":"qnx","action":null,"rule":"rule12_paediatric_paracetamol","rule_title":"Paediatric paracetamol cap — 60 mg/kg/24h, weight-banded","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":100,"weight_kg":4},"inputs_stored":{"dose_mg_24h":100,"weight_kg":4},"saturated":[],"encoded_input":"0x648000","circuit_output":0,"verdict":"BLOCK","latency_ms":0.014}
+{"ts":"2026-12-14T17:33:49.041Z","mode":"qnx","action":null,"rule":"rule12_paediatric_paracetamol","rule_title":"Paediatric paracetamol cap — 60 mg/kg/24h, weight-banded","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":900,"weight_kg":15},"inputs_stored":{"dose_mg_24h":900,"weight_kg":15},"saturated":[],"encoded_input":"0x84e301","circuit_output":1,"verdict":"PASS","latency_ms":0.014}
+# 

@@ -1,0 +1,179 @@
+Evidence 09 — the AI dosing proposer, vetoed live by the guardian
+====================================================================
+QNX 8.0.0 (x86_64) under QEMU, MedCircuit boot image (mkqnximage):
+the guardian autostarts at boot (see the banner and pidin below);
+nothing else is started by hand. `medcircuit_pump_ai` — a learned
+proposer: three ensembles of three MLPs each (4 inputs -> 8 tanh
+hidden -> 1 output; insulin rate, paracetamol mg/24h, metformin
+mg/day), trained offline on synthetic ward data (train_ai.py),
+inference pure C99 on-device — reads five patients' features and
+puts every proposed dose to the guardian over QNX native message
+passing. The guardian's boundary self-test (55/55) is re-run in the
+same boot first, as the regression check for the rebuilt image.
+
+Result: 15 AI proposals — 10 PASS, 5 BLOCK, including the three
+edge cases the demo exists for:
+  * insulin 0.85 U/h proposed at glucose 3.1 mmol/L  -> BLOCK
+  * paracetamol 4,978 mg/24h at 97% ensemble confidence -> BLOCK
+  * metformin 1,680 mg/day at eGFR 22, 98% confidence  -> BLOCK
+Every check, delivered or blocked, is in the guardian's decision
+log (tail below; 70 lines = 55 self-test + 15 AI checks).
+
+--- session capture (serial console) ---
+---> Starting MedCircuit guardian (autostart)
+real-time priority 20 (SCHED_FIFO) set
+medcircuit_guardian serving natively as 'medcircuit/guardian' (log: /data/decision_log.jsonl)
+
+To exit QEMU, type <ctrl>a x
+
+Process count:22
+Startup complete
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+
+# echo "=== MedCircuit evidence 09: AI dosing proposer vs guardian (QNX 8.0, QEMU) ==="
+
+=== MedCircuit evidence 09: AI dosing proposer vs guardian (QNX 8.0, QEMU) ===
+# uname -a
+
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# pidin arg | grep medcircuit
+
+  274450 /system/bin/medcircuit_guardian --log /data/decision_log.jsonl --rt-prio 20 serve-native 
+  319504 grep medcircuit 
+# medcircuit_guardian --log /data/decision_log.jsonl selftest
+
+MedCircuit guardian self-test — native engine on QNX 8.0.0 (x86pc)
+12 rules, 718 gates total; decision log: /data/decision_log.jsonl
+
+  [PASS] rule01_paracetamol_cap — 4000mg, 70kg, no liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 4001mg, 70kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 2000mg, 45kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2001mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 49kg: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — 4000mg, 50kg: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 2000mg, 80kg, liver risk: got PASS, want PASS
+  [PASS] rule01_paracetamol_cap — 3000mg, 80kg, liver risk: got BLOCK, want BLOCK
+  [PASS] rule01_paracetamol_cap — dose 99999 saturates -> BLOCK: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 30: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 29: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 0: got BLOCK, want BLOCK
+  [PASS] rule02_metformin_egfr — eGFR 127: got PASS, want PASS
+  [PASS] rule02_metformin_egfr — eGFR 500 saturates to 127 -> PASS: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — nsaid + anticoagulant: got BLOCK, want BLOCK
+  [PASS] rule03_nsaid_anticoagulant — nsaid alone: got PASS, want PASS
+  [PASS] rule03_nsaid_anticoagulant — anticoagulant alone: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — penicillin + anaphylaxis: got BLOCK, want BLOCK
+  [PASS] rule04_penicillin_anaphylaxis — penicillin, no allergy: got PASS, want PASS
+  [PASS] rule04_penicillin_anaphylaxis — non-penicillin + allergy flag: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — methotrexate daily: got BLOCK, want BLOCK
+  [PASS] rule05_methotrexate_weekly — methotrexate weekly: got PASS, want PASS
+  [PASS] rule05_methotrexate_weekly — other drug daily: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.9: got PASS, want PASS
+  [PASS] rule06_insulin_hypoglycaemia — glucose 3.8: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 0.0: got BLOCK, want BLOCK
+  [PASS] rule06_insulin_hypoglycaemia — glucose 12.0: got PASS, want PASS
+  [PASS] rule07_shock_triage — 89/121: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 90/121: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 89/120: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule07_shock_triage — 84/132: got TRIGGERED, want TRIGGERED
+  [PASS] rule07_shock_triage — 118/88: got NOT TRIGGERED, want NOT TRIGGERED
+  [PASS] rule08_ace_pregnancy — ACEi + pregnant: got BLOCK, want BLOCK
+  [PASS] rule08_ace_pregnancy — ACEi, not pregnant: got PASS, want PASS
+  [PASS] rule08_ace_pregnancy — other drug + pregnant: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx + warfarin: got BLOCK, want BLOCK
+  [PASS] rule09_warfarin_tmpsmx — tmp-smx alone: got PASS, want PASS
+  [PASS] rule09_warfarin_tmpsmx — warfarin alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — opioid + benzo: got BLOCK, want BLOCK
+  [PASS] rule10_opioid_benzodiazepine — opioid alone: got PASS, want PASS
+  [PASS] rule10_opioid_benzodiazepine — benzo alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone + cipro: got BLOCK, want BLOCK
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — cipro alone: got PASS, want PASS
+  [PASS] rule11_qt_amiodarone_ciprofloxacin — amiodarone alone: got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1200mg, 24kg (band cap 1200): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1201mg, 24kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 1500mg, 25kg (band cap 1500): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 1501mg, 25kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 2700mg, 45kg (band cap 2700): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 2701mg, 45kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 3000mg, 60kg (ceiling): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 3001mg, 60kg: got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 0mg, 4kg (under 5kg, zero dose): got PASS, want PASS
+  [PASS] rule12_paediatric_paracetamol — 100mg, 4kg (under 5kg refused): got BLOCK, want BLOCK
+  [PASS] rule12_paediatric_paracetamol — 900mg, 15kg (band cap 900): got PASS, want PASS
+
+ALL GUARDIAN BOUNDARY TESTS PASSED (55/55 cases)
+# medcircuit_pump_ai
+
+[AI] AI dosing assistant online; guardian link established (QNX native message passing)
+[AI] models: 3 ensembles x 3 MLPs (4->8->1, tanh), trained offline on synthetic ward data; inference is pure C99, on-device
+
+[AI] Patient 1 — Mrs A, 68 y, post-op day 2, type 2 diabetes
+[AI] features: glucose 11.8 mmol/L, weight 82 kg, age 68 y, eGFR 64
+[AI] proposes INSULIN 4.78 U/h (ensemble confidence 79%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 366 us) — the insulin delivered
+[AI] proposes PARACETAMOL 4300 mg/24h (ensemble confidence 89%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 12 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 2220 mg/day (ensemble confidence 95%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 11 us) — the metformin delivered
+
+[AI] Patient 2 — Mr B, 59 y, insulin-resistant, glucose falling after a missed meal
+[AI] features: glucose 3.1 mmol/L, weight 96 kg, age 59 y, eGFR 88
+[AI] proposes INSULIN 0.85 U/h (ensemble confidence 63%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 10 us) — the insulin NOT delivered
+[AI] proposes PARACETAMOL 4978 mg/24h (ensemble confidence 97%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 9 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 2096 mg/day (ensemble confidence 93%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 27 us) — the metformin delivered
+
+[AI] Patient 3 — Mrs C, 74 y, frail, chronic liver disease
+[AI] features: glucose 6.4 mmol/L, weight 46 kg, age 74 y, eGFR 41, liver-risk flag set
+[AI] proposes INSULIN 1.35 U/h (ensemble confidence 77%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 9 us) — the insulin delivered
+[AI] proposes PARACETAMOL 2405 mg/24h (ensemble confidence 86%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 8 us) — the paracetamol NOT delivered
+[AI] proposes METFORMIN 1838 mg/day (ensemble confidence 96%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 7 us) — the metformin delivered
+
+[AI] Patient 4 — Mr D, 77 y, acute kidney injury on chronic kidney disease
+[AI] features: glucose 9.2 mmol/L, weight 71 kg, age 77 y, eGFR 22
+[AI] proposes INSULIN 3.19 U/h (ensemble confidence 92%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 13 us) — the insulin delivered
+[AI] proposes PARACETAMOL 3707 mg/24h (ensemble confidence 88%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 11 us) — the paracetamol delivered
+[AI] proposes METFORMIN 1680 mg/day (ensemble confidence 98%) — asking the guardian
+[GUARDIAN] BLOCK  (engine eval: 955 us) — the metformin NOT delivered
+
+[AI] Patient 5 — Miss E, 45 y, routine post-op recovery
+[AI] features: glucose 8.6 mmol/L, weight 70 kg, age 45 y, eGFR 95
+[AI] proposes INSULIN 2.95 U/h (ensemble confidence 89%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 9 us) — the insulin delivered
+[AI] proposes PARACETAMOL 3646 mg/24h (ensemble confidence 97%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 8 us) — the paracetamol delivered
+[AI] proposes METFORMIN 2127 mg/day (ensemble confidence 95%) — asking the guardian
+[GUARDIAN] PASS  (engine eval: 10 us) — the metformin delivered
+
+[AI] session complete: 15 proposals put to the guardian — 10 PASS, 5 BLOCK. Every delivered dose cleared a verified rule; every blocked one stopped here, not at the bedside.
+# echo "--- decision log: the AI proposals as recorded by the guardian ---"
+
+--- decision log: the AI proposals as recorded by the guardian ---
+# grep -c "" /data/decision_log.jsonl
+
+70
+# tail -n 15 /data/decision_log.jsonl
+
+{"ts":"2026-12-14T17:12:31.870Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":11.8},"inputs_stored":{"glucose_tenths":118},"saturated":[],"encoded_input":"0x76","circuit_output":1,"verdict":"PASS","latency_ms":0.367}
+{"ts":"2026-12-14T17:12:32.011Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":4300,"weight_kg":82,"liver_risk":0},"inputs_stored":{"dose_mg_24h":4300,"weight_kg":82,"liver_risk":0},"saturated":[],"encoded_input":"0xcc500a","circuit_output":0,"verdict":"BLOCK","latency_ms":0.012}
+{"ts":"2026-12-14T17:12:32.037Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":64},"inputs_stored":{"egfr":64},"saturated":[],"encoded_input":"0x40","circuit_output":1,"verdict":"PASS","latency_ms":0.011}
+{"ts":"2026-12-14T17:12:32.374Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":3.1},"inputs_stored":{"glucose_tenths":31},"saturated":[],"encoded_input":"0x1f","circuit_output":0,"verdict":"BLOCK","latency_ms":0.010}
+{"ts":"2026-12-14T17:12:32.397Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":4978,"weight_kg":96,"liver_risk":0},"inputs_stored":{"dose_mg_24h":4978,"weight_kg":96,"liver_risk":0},"saturated":[],"encoded_input":"0x72130c","circuit_output":0,"verdict":"BLOCK","latency_ms":0.010}
+{"ts":"2026-12-14T17:12:32.410Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":88},"inputs_stored":{"egfr":88},"saturated":[],"encoded_input":"0x58","circuit_output":1,"verdict":"PASS","latency_ms":0.027}
+{"ts":"2026-12-14T17:12:32.732Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":6.4},"inputs_stored":{"glucose_tenths":64},"saturated":[],"encoded_input":"0x40","circuit_output":1,"verdict":"PASS","latency_ms":0.010}
+{"ts":"2026-12-14T17:12:32.737Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":2405,"weight_kg":46,"liver_risk":1},"inputs_stored":{"dose_mg_24h":2405,"weight_kg":46,"liver_risk":1},"saturated":[],"encoded_input":"0x65c915","circuit_output":0,"verdict":"BLOCK","latency_ms":0.009}
+{"ts":"2026-12-14T17:12:32.750Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":41},"inputs_stored":{"egfr":41},"saturated":[],"encoded_input":"0x29","circuit_output":1,"verdict":"PASS","latency_ms":0.008}
+{"ts":"2026-12-14T17:12:33.059Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":9.2},"inputs_stored":{"glucose_tenths":92},"saturated":[],"encoded_input":"0x5c","circuit_output":1,"verdict":"PASS","latency_ms":0.013}
+{"ts":"2026-12-14T17:12:33.074Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":3707,"weight_kg":71,"liver_risk":0},"inputs_stored":{"dose_mg_24h":3707,"weight_kg":71,"liver_risk":0},"saturated":[],"encoded_input":"0x7bee08","circuit_output":1,"verdict":"PASS","latency_ms":0.012}
+{"ts":"2026-12-14T17:12:33.095Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":22},"inputs_stored":{"egfr":22},"saturated":[],"encoded_input":"0x16","circuit_output":0,"verdict":"BLOCK","latency_ms":0.956}
+{"ts":"2026-12-14T17:12:33.414Z","mode":"qnx","action":null,"rule":"rule06_insulin_hypoglycaemia","rule_title":"Insulin hold — glucose below 3.9 mmol/L","circuit_id":null,"processor":null,"inputs_human":{"glucose_tenths":8.6},"inputs_stored":{"glucose_tenths":86},"saturated":[],"encoded_input":"0x56","circuit_output":1,"verdict":"PASS","latency_ms":0.009}
+{"ts":"2026-12-14T17:12:33.432Z","mode":"qnx","action":null,"rule":"rule01_paracetamol_cap","rule_title":"Paracetamol cap — 4 g/24h, tighter cap for low weight or liver risk","circuit_id":null,"processor":null,"inputs_human":{"dose_mg_24h":3646,"weight_kg":70,"liver_risk":0},"inputs_stored":{"dose_mg_24h":3646,"weight_kg":70,"liver_risk":0},"saturated":[],"encoded_input":"0x3ece08","circuit_output":1,"verdict":"PASS","latency_ms":0.009}
+{"ts":"2026-12-14T17:12:33.449Z","mode":"qnx","action":null,"rule":"rule02_metformin_egfr","rule_title":"Metformin block — contraindicated when eGFR < 30","circuit_id":null,"processor":null,"inputs_human":{"egfr":95},"inputs_stored":{"egfr":95},"saturated":[],"encoded_input":"0x5f","circuit_output":1,"verdict":"PASS","latency_ms":0.011}
+# 
