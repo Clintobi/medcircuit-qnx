@@ -1,0 +1,13 @@
+# local/snippets/ifs_files.custom
+# MedCircuit additions to the IFS (which appears on the target as
+# /proc/boot):
+#
+# secpol.bin — the compiled MedCircuit security policy. It sits at
+# the policy's standard location so target tools that resolve type
+# names (`on -T ...`) can read it. It is NOT pushed at boot: the IFS
+# startup in this image does not call secpolpush. The demo pushes it
+# by hand (secpolpush /system/secpol/secpol.bin — the same bytes,
+# staged on the system partition) and a reboot returns the system to
+# the unpolicied state. See secpol/medcircuit.secpol and evidence 10.
+
+[perms=0644 uid=0 gid=0] secpol.bin = ../secpol/secpol.bin

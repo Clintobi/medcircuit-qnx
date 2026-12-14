@@ -9,4 +9,24 @@
 
 [perms=0755 uid=0 gid=0] bin/medcircuit_guardian = ../build/x86_64/medcircuit_guardian
 [perms=0755 uid=0 gid=0] bin/medcircuit_pump = ../build/x86_64/medcircuit_pump
+[perms=0755 uid=0 gid=0] bin/medcircuit_pump_ai = ../build/x86_64/medcircuit_pump_ai
+[perms=0755 uid=0 gid=0] bin/medcircuit_rogue = ../build/x86_64/medcircuit_rogue
 [perms=0755 uid=0 gid=0] bin/run_demo.sh = ../run_demo.sh
+# Security policy demo (evidence 10): the secpolpush utility is not
+# part of the stock QEMU profile, so it is taken from the locally
+# installed SDP 8.0 target tree (path relative to this image project
+# directory; the SDP location is the one RUN_ON_QNX.md assumes).
+# The compiled policy and its text source ride along under
+# /system/secpol/ — pushed manually in the demo, never at boot.
+[perms=0755 uid=0 gid=0] bin/secpolpush = ../../../qnx/qnx800/target/qnx/x86_64/bin/secpolpush
+[perms=0644 uid=0 gid=0] secpol/secpol.bin = ../secpol/secpol.bin
+[perms=0644 uid=0 gid=0] secpol/medcircuit.secpol = ../secpol/medcircuit.secpol
+# SLM supervision demo (evidence 11): the slm daemon is not part of
+# the stock script-startup QEMU profile, so it is taken from the
+# locally installed SDP 8.0 target tree (same convention as
+# secpolpush above). The MedCircuit SLM configuration — one
+# component, the pump, with repair action "restart" — rides along
+# under /system/slm/. slm is started by hand in the demo, not at
+# boot.
+[perms=0755 uid=0 gid=0] bin/slm = ../../../qnx/qnx800/target/qnx/x86_64/usr/sbin/slm
+[perms=0644 uid=0 gid=0] slm/medcircuit_slm.xml = ../slm/medcircuit_slm.xml
