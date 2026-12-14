@@ -1,0 +1,80 @@
+# medcircuit.secpol — QNX 8.0 security policy for MedCircuit.
+#
+# The guardian's clinical rules protect the patient. This policy
+# protects the guardian: it confines WHO may talk to the safety
+# process at the kernel level.
+#
+# A channel takes the security type of the process that created it,
+# so the guardian — launched as guardian_t — serves a channel of
+# type guardian_t. By default a process may connect only to
+# channels of type "default"; every connection to the guardian must
+# therefore be granted explicitly here. The device processes get
+# that grant. rogue_t — standing in for any unrelated or compromised
+# process on the device — gets none: its name_open() is refused by
+# the kernel before a single message exists.
+#
+# Compile (host, QNX SDP 8.0):
+#   secpolcompile -o secpol.bin medcircuit.secpol
+# Load (target, as root, before starting the typed processes):
+#   secpolpush /path/to/secpol.bin
+# Launch with types:
+#   on -T guardian_t medcircuit_guardian ... serve-native &
+#   on -T ai_t       medcircuit_pump_ai
+#   on -T rogue_t    medcircuit_rogue        # <- denied
+#
+# The policy is pushed manually in the demo image (see evidence 10);
+# it is deliberately NOT pushed at boot — a pushed policy cannot be
+# unloaded without a reboot, and the demo image's other scenarios
+# run untyped.
+
+type guardian_t;
+type pump_t;
+type ai_t;
+type rogue_t;
+type default;
+
+# The scripted pump and the AI dosing assistant may connect to the
+# guardian's channel.
+allow pump_t guardian_t:channel connect;
+allow ai_t guardian_t:channel connect;
+
+# The same grant in ability form (channel_connect, ranged to the
+# guardian's type) — the form procmgr checks at ConnectAttach time.
+allow pump_t self:ability {
+    channel_connect:guardian_t
+};
+allow ai_t self:ability {
+    channel_connect:guardian_t
+};
+
+# The guardian's resource-manager front-end attaches /dev/medcircuit
+# (guardian.c serve-resmgr). Only the guardian's type may attach it.
+# (This rule also gives the compiled policy its path-attach rules
+# blob, which secpolpush requires.)
+allow_attach guardian_t /dev/medcircuit;
+
+# The guardian publishes its channel with name_attach() as the
+# global name "medcircuit/guardian". Attaching a name is a path-space
+# operation and is policy-controlled like any other attach: without
+# a grant, name_attach fails with EPERM (observed — see evidence
+# 10's first run). The name server presents the name under
+# /dev/name/global/, so the grant covers the name in both the forms
+# the path manager uses.
+allow_attach guardian_t /dev/name/global/medcircuit/guardian;
+allow_attach guardian_t /dev/name/local/medcircuit/guardian;
+
+# Registering a name in the pathname space at all is a privileged
+# ability (PROCMGR_AID_PATHSPACE). Without this grant, name_attach
+# fails with EPERM even with the allow_attach rule above (observed —
+# see evidence 10's first runs).
+allow guardian_t self:ability {
+    pathspace
+};
+
+# rogue_t: no rules. Default deny does the rest.
+
+# The boot shell runs as type "default" (root). It must be able to
+# place processes into the MedCircuit types with `on -T`.
+allow default self:ability {
+    settypeid:guardian_t,pump_t,ai_t,rogue_t
+};
