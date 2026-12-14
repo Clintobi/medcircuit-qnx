@@ -7,11 +7,19 @@ startup; the pump is run from the shell when you are ready.
 
 ## What is in the image
 
-- `local/snippets/system_files.custom` adds three files to the
-  **system partition** (mounted at `/system` in the running image):
-  `bin/medcircuit_guardian`, `bin/medcircuit_pump`, `bin/run_demo.sh`
+- `local/snippets/system_files.custom` adds the MedCircuit files to
+  the **system partition** (mounted at `/system` in the running
+  image): `bin/medcircuit_guardian`, `bin/medcircuit_pump`,
+  `bin/medcircuit_pump_ai`, `bin/medcircuit_rogue`, `bin/run_demo.sh`
   — taken from `../build/x86_64/` and `../run_demo.sh`, so run
-  `make qnx` in `qnx/` first.
+  `make qnx` in `qnx/` first — plus two stock SDP utilities the QEMU
+  profile does not ship (`bin/secpolpush`, `bin/slm`, taken from the
+  SDP target tree) and the demo artefacts `secpol/secpol.bin` +
+  `secpol/medcircuit.secpol` and `slm/medcircuit_slm.xml`.
+- `local/snippets/ifs_files.custom` puts the compiled security
+  policy at `/proc/boot/secpol.bin`, its standard location, so
+  target tools can resolve secpol type names. It is **not** pushed
+  at boot — the secpol demo pushes it by hand (evidence 10).
 - `local/snippets/post_start.custom` appends one block to
   `post_startup.sh`: at the end of system startup it launches
   `/system/bin/medcircuit_guardian --log /data/decision_log.jsonl
@@ -29,12 +37,15 @@ image (x86_64) that `mkqnximage` generates.
   exists; no shell command starts it. `pidin arg` right after boot
   shows it, and a plain `medcircuit_pump` run is served by it
   (evidence: `evidence/08_boot_image.txt`).
-- **Does not:** start the pump (it is the interactive demo driver),
-  start the resource-manager front-end (start `serve-resmgr` by hand
-  if you want `/dev/medcircuit`), or supervise the guardian — there
-  is no ham policy in this image, so if the guardian exits it stays
-  down until reboot. Supervision and a secpol policy are
-  productisation steps, named as such in `DESIGN.md`.
+- **Does not:** start the pump or the AI proposer (they are the
+  interactive demo drivers), start the resource-manager front-end
+  (start `serve-resmgr` by hand if you want `/dev/medcircuit`),
+  supervise the guardian — there is no ham policy in this image, so
+  if the guardian exits it stays down until reboot — or push the
+  secpol policy. SLM supervision of the pump and the secpol policy
+  both ship in the image and are started by hand for their demos
+  (evidence 11 and 10); making either a boot-time behaviour is a
+  productisation step, named as such in `DESIGN.md`.
 
 ## Build
 
@@ -68,9 +79,13 @@ guardian's `serving natively as 'medcircuit/guardian'` banner before
 
 ```sh
 medcircuit_pump                       # served by the autostarted guardian
+medcircuit_pump_ai                    # the AI proposer, vetoed live (evidence 09)
 medcircuit_guardian --log /data/decision_log.jsonl selftest   # 55/55
 tail /data/decision_log.jsonl         # the audit trail, on /data
 ```
+
+The secpol and SLM demos are run by hand in this image — see
+`RUN_ON_QNX.md` Step 3 for the exact sequences (evidence 10 and 11).
 
 The stock image's sshd faults when no NIC is configured, and its
 networking reports no valid interface; both are reference-image
