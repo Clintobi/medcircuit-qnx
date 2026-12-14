@@ -37,8 +37,8 @@ real-time services and security policies.
 | Technological Implementation | Native C99 engine compiled with qcc for QNX 8.0; guardian as its own process serving QNX native message passing (`name_attach`/`MsgReceive`/`MsgReply` server, `name_open`/`MsgSend` client); SCHED_FIFO priority option; a full `mkqnximage` boot image (QEMU x86_64) with both binaries baked into the system partition and the guardian autostarting at system startup | Repo builds for QNX from the Makefile's `qnx` target; the boot image builds from `image/`; demo runs on the QEMU target; code paths are in `guardian.c`/`pump.c` under `__QNX__` |
 | Design | A clinician-readable story on screen: device proposes → guardian answers → log grows. The stock clinician UI runs against the daemon unchanged, badge showing mode `qnx` | Demo video sequence; UI screenshots |
 | Potential Impact | Medication errors are a leading cause of preventable patient harm; infusion devices are exactly where dose errors reach the patient. A verified, offline, on-device veto is deployable where cloud checks are not (wards with poor connectivity, low-resource settings) | The scenario set is drawn from real high-alert medication classes: insulin, opioids, methotrexate, paracetamol |
-| Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. AI-era framing: apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/` |
-| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; boot integration ✓ — a full `mkqnximage` disk image that boots with the guardian already running (autostarted from `post_startup.sh`, decision log on the data partition; the pump is deliberately not autostarted, and nothing supervises the guardian in the image — no ham policy is claimed); resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation. Secpol: **not claimed** — a secpol confinement policy for the guardian is named as a productisation step, not an implemented feature | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build` + `image/` (the boot-image spec and project); boot capture in `evidence/08_boot_image.txt`; resmgr run in `evidence/07_resmgr.txt` |
+| Innovation & AI Creativity | The rules are not hand-written C: they are compiled from a clinical DSL into logic circuits and *proven* (exhaustive enumeration + Z3). The same circuit artefact runs in simulation, in this native engine, and as a silicon tape-out design. The AI is a component, not a framing: `pump_ai.c` runs three MLP ensembles on-device that propose real doses — and are vetoed live when they propose dangerously (insulin at glucose 3.1, paracetamol over the tightened cap, metformin at eGFR 22). Apps and LLM agents can be patched or talked out of a rule; a proven circuit in an isolated RTOS process cannot | Verification chain documented in the repo; crosscheck harness in `tests/`; AI run in `evidence/09_ai_proposer.txt` (15 proposals, 5 BLOCK, every check in the decision log) |
+| Bonus: QNX-specific technologies | Native message passing (primary IPC) ✓; microkernel process isolation, demonstrated by killing the device process mid-scenario and mid-request ✓; real-time services via SCHED_FIFO + measured latency distribution ✓; boot integration ✓ — a full `mkqnximage` disk image that boots with the guardian already running (autostarted from `post_startup.sh`, decision log on the data partition; the pump is deliberately not autostarted, and nothing supervises the guardian in the image — no ham policy is claimed); resource manager ✓ — the guardian also serves as a QNX resource manager at `/dev/medcircuit` (`resmgr_attach`, iofunc layer, per-client OCB state), so any process — or a shell — can check a proposal with plain open/write/read; it is a front-end over the same engine and the same decision log, not a second implementation; security policies ✓ — a secpol policy (`secpol/medcircuit.secpol`, compiled with `secpolcompile`) types the guardian `guardian_t` and grants channel-connect to `pump_t`/`ai_t` only: an unprivileged prober that is served before the push is refused by the kernel with `EPERM` after it, while both device processes are served unchanged and the selftest still passes 55/55 under the policy (the policy is pushed manually in the demo, not at boot); system lifecycle management ✓ — an SLM configuration (`slm/medcircuit_slm.xml`) supervises the pump component with repair action `restart`: SLM reports each injected crash and relaunches the device process, while the guardian — deliberately not an SLM component — keeps its boot pid | `serve-native` and `serve-resmgr` modes; crash tests in `pump.c`; `bench` output; `medcircuit.build` + `image/` (the boot-image spec and project); boot capture in `evidence/08_boot_image.txt`; resmgr run in `evidence/07_resmgr.txt`; secpol run in `evidence/10_secpol.txt`; SLM run in `evidence/11_slm.txt` |
 
 ## Architecture decisions (and the evidence for each)
 
@@ -81,11 +81,17 @@ supervisor restart, the benchmark, the UI bridge, and the full
 partition, guardian autostarting on boot (evidence
 `08_boot_image.txt`: autostart banner before "Startup complete", the
 autostarted guardian serving a full pump run, decision log written to
-`/data`).
+`/data`). Added 14 Dec, each with its own QNX capture: the AI dosing
+proposer (`pump_ai.c`, evidence `09_ai_proposer.txt`), the secpol
+security policy confining the guardian's channel to the two device
+types (`secpol/`, evidence `10_secpol.txt` — pushed manually in the
+demo, not at boot), and SLM supervision of the pump component
+(`slm/`, evidence `11_slm.txt`).
 
-Named honestly as *not* implemented: a secpol security policy,
-ham-based supervision (the demo supervisor shows the same restart
-contract in miniature), and any hardware target beyond QEMU x86_64.
+Named honestly as *not* implemented: ham-based supervision (SLM
+supervises the device process; the guardian itself is supervised by
+nothing, by design), a boot-pushed (rather than manually pushed)
+secpol policy, and any hardware target beyond QEMU x86_64.
 
 ## The significant update (for the submission form)
 
@@ -96,4 +102,7 @@ this directory is a further substantial update inside the same period:
 a new native C implementation of the guardian as an embedded safety
 process, a QNX-native message-passing transport, a simulated medical
 device to exercise it, fault-isolation demonstrations, and a real-time
-benchmark mode. Nothing in the entry predates the Submission Period.
+benchmark mode — and, on 14 Dec, an on-device AI dosing proposer, a
+secpol security policy for the guardian's channel, and SLM supervision
+of the device process. Nothing in the entry predates the Submission
+Period.

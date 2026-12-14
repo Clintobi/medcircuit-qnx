@@ -7,6 +7,10 @@
 #   2. Run the simulated infusion pump under its supervisor, with a
 #      device crash injected after proposal 3. The supervisor restarts
 #      the pump; the guardian is never restarted.
+#   2b. Run the AI dosing assistant: a learned proposer (small MLP
+#       ensembles) puts real dose proposals to the guardian — several
+#       confident, some of them dangerous, all of them decided by the
+#       guardian, none by the AI.
 #   3. Run the benchmark (determinism evidence).
 #   4. Show the tail of the on-device decision log — every proposal
 #      above is in the audit trail. (For the harder fault, re-run the
@@ -43,6 +47,14 @@ if [ "$MODE" = "qnx" ]; then
 else
   "$BIN_DIR/medcircuit_pump" --addr 127.0.0.1:9777 --supervise \
       --crash-at 3 --state "$STATE" || true
+fi
+
+echo ""
+echo "=== 2b. AI dosing assistant proposals (learned proposer) ==="
+if [ \"$MODE\" = \"qnx\" ]; then
+  \"$BIN_DIR/medcircuit_pump_ai\" || true
+else
+  \"$BIN_DIR/medcircuit_pump_ai\" --addr 127.0.0.1:9777 || true
 fi
 
 echo ""

@@ -1,13 +1,12 @@
-# MedCircuit — Guardian on QNX 8.0
+# MedCircuit Guardian — QNX 8.0 port
 
-**An embedded clinical safety monitor for medical devices, running as a
-native safety process on QNX 8.0.**
-
-*Built for the QNX Global Hackathon (Robotics & Medical).*
+**An embedded clinical safety monitor for medical devices, built for the
+QNX Global Hackathon (Robotics & Medical).**
 
 MedCircuit compiles clinician-reviewed prescribing rules into formally
-verified logic circuits. This repository contains the *guardian* — the
-component that enforces those rules — ported to QNX 8.0 and shaped the
+verified logic circuits (the full story lives in the repository root).
+This directory ports the *guardian* — the component that enforces those
+rules — into a native safety process for QNX 8.0, and reframes it the
 way it would ship in a real device: a simulated **infusion pump**
 proposes dose and schedule changes; before any proposal takes effect it
 must clear the guardian, a separate process on the microkernel. Unsafe
@@ -18,8 +17,6 @@ An LLM or a phone app can be patched, prompted or talked out of a rule.
 A verified rule engine in its own process on a certified RTOS cannot:
 its entire behaviour is a compiled circuit whose correctness was proven
 before it ever reached the device.
-
-> **The agent proposes. The circuit disposes.**
 
 ## Architecture
 
@@ -37,78 +34,97 @@ before it ever reached the device.
                               decision_log.jsonl (on-device audit trail)
 ```
 
-- **Guardian daemon** (`guardian.c` + `tap02.c`): C99, no dynamic
-  allocation in the evaluation path. Holds the 12 clinician-reviewed
-  rules as compiled TAP-02 netlists (718 gates), baked in at build time
-  by `gen_rules.py`. Modes: `check`, `selftest` (55-case boundary
+- **Guardian daemon** (`guardian.c` + `tap02.c`): C99, POSIX, no
+  dynamic allocation in the evaluation path. Holds the 12
+  clinician-reviewed rules as compiled TAP-02 netlists (718 gates),
+  baked in at build time by `gen_rules.py` from the same artefacts the
+  Python reference uses. Modes: `check`, `selftest` (55-case boundary
   battery), `bench` (latency distribution), `serve` (TCP), and on QNX
-  `serve-native` (native message passing) and `serve-resmgr` (a QNX
-  resource manager at `/dev/medcircuit`: write a request line, read
-  the verdict line — the same protocol over plain file I/O), plus
-  `--rt-prio N` (SCHED_FIFO) for the real-time run.
+  `serve-native` (native message passing), plus `--rt-prio N`
+  (SCHED_FIFO) for the real-time run.
 - **Infusion pump** (`pump.c`): the device process. Ten scripted
   proposals (insulin, IV paracetamol — adult and paediatric,
   methotrexate, opioid/sedation), each checked before "delivery".
   `--crash-at N` / `--crash-mid N` inject device faults; `--supervise`
-  restarts the pump after a crash; `--resmgr` runs the same proposals
-  through `/dev/medcircuit` instead of message passing. **The guardian
-  is never restarted** — fault isolation is the microkernel's process
-  model, demonstrated, not asserted. Fail-closed: no verdict, no dose
-  change.
+  restarts the pump after a crash. **The guardian is never restarted** —
+  fault isolation is the microkernel's process model, demonstrated, not
+  asserted. Fail-closed: no verdict, no dose change.
+- **AI dosing assistant** (`pump_ai.c`): a *learned* proposer — three
+  ensembles of three small MLPs each (4 inputs → 8 tanh hidden → 1
+  output; insulin rate, paracetamol mg/24h, metformin mg/day), trained
+  offline on synthetic ward data (`train_ai.py`), inference pure C99
+  on-device. It reads patient features (glucose, weight, age, eGFR) and
+  puts every proposed dose to the guardian over the same message-passing
+  channel. Its training data is skewed the way real deployments are —
+  sliding-scale insulin charting, weight-only paracetamol charting,
+  metformin tapered but never withheld — so on edge cases it proposes
+  confidently and wrongly (insulin at glucose 3.1 mmol/L, paracetamol
+  above the tightened cap, metformin at eGFR 22), and the guardian
+  vetoes it. The AI's ensemble confidence is printed beside each
+  proposal; it is not an input to the verdict (evidence
+  `09_ai_proposer.txt`).
+- **Security policy** (`secpol/medcircuit.secpol`): a QNX secpol policy,
+  compiled with `secpolcompile`, that confines *who may talk to the
+  guardian at all*. The guardian runs as type `guardian_t`; only
+  `pump_t` and `ai_t` are granted channel-connect. `rogue.c` — a
+  prober whose only code is `name_open` + one `MsgSend` — receives a
+  verdict before the policy is pushed and is refused by the kernel
+  (`EPERM`) after it (evidence `10_secpol.txt`). The policy is pushed
+  manually in the demo (`secpolpush`), never at boot.
+- **SLM supervision** (`slm/medcircuit_slm.xml`): a QNX System Launch
+  and Monitor configuration that manages the *pump* as a component
+  with repair action `restart` — SLM's console reports each injected
+  crash and relaunches the device process, while the guardian (not an
+  SLM component) keeps its boot pid and keeps serving (evidence
+  `11_slm.txt`).
 - **Clinician UI bridge** (`remote_guardian.py`, `web_server_qnx.py`):
-  a web UI whose verdicts come from the daemon. The UI is an observer;
-  it is not in the safety path, and if it dies nothing about
-  enforcement changes.
+  the existing web UI, unmodified, with its Guardian object swapped for
+  one whose verdicts come from the daemon. The UI is an observer; it is
+  not in the safety path, and if it dies nothing about enforcement
+  changes.
 
-## The rules
+## Why C, not Python, on the device
 
-12 clinician-reviewed rules, 718 gates total — including the adult
-paracetamol 24-hour cap (2000 mg, confirmed for this build), metformin
-blocked at eGFR < 30, methotrexate blocked on a daily schedule (weekly
-only), insulin held at glucose < 3.9 mmol/L, the opioid +
-benzodiazepine combination block, and the paediatric paracetamol
-weight-banded cap (543 gates on its own). The wider MedCircuit library
-holds 50 rules; the 12 enforced here are the clinician-reviewed set.
+QNX native message passing (`MsgSend`/`MsgReceive`, global names) is a
+C API; there is no clean Python binding, and the safety process should
+not depend on an interpreter being present in the target image. The C
+engine is proven equivalent to the verified Python reference — see
+Verification. The Python guardian still runs unchanged anywhere Python
+exists, including on QNX targets that ship it.
 
 ## Verification
 
-The rules are not hand-written C. Each was specified in a clinical DSL,
-compiled to a NAND netlist, and checked three ways (plain-language
-specification vs DSL evaluator vs gate-level simulation):
+`make test` (host) runs `tests/crosscheck.py`:
 
-- **3,817,968 input combinations enumerated across the library, zero
-  disagreements**
-- **All 52 circuits in the library proven with Z3**
-- The C engine in this repo is additionally proven equivalent to the
-  verified Python reference: **478,467 test vectors, zero mismatches**
-  (`make test` — see `tests/crosscheck-results.txt`)
+- every artefact test vector for the 12 rules replayed through the C
+  engine;
+- exhaustive input sweeps for every rule with ≤ 17 input bits, against
+  both the DSL reference evaluator and the gate-level simulator;
+- the two wide rules (20–21 bits): full dose range × boundary
+  weights/flags + 50,000 random combinations each, against the DSL
+  evaluator;
+- the native `selftest` boundary battery (55/55) and the repository's
+  Python guardian suite as baseline.
 
-## Evidence — the on-QNX run
+Latest host run: **478,467 vectors, zero mismatches** (see
+`tests/crosscheck-results.txt`). The rules themselves carry the
+repository's stronger guarantees: exhaustive DSL-vs-netlist enumeration
+(3,817,968 combinations, 0 disagreements) and Z3 proofs for all 52
+circuits in the library, of which the 12 clinician-reviewed ones are
+enforced here.
 
-Captured on **QNX 8.0.0 (x86pc) x86_64 under QEMU**, guardian serving at
-SCHED_FIFO priority 20 over native message passing. Full logs in
-[`evidence/`](evidence/):
-
-| Check | Result |
-|---|---|
-| Identity | `medcircuit-guardian-c` v1.0.0, mode `qnx`, 12 rules, 718 gates ([01](evidence/01_identity.txt)) |
-| Boundary selftest | **ALL GUARDIAN BOUNDARY TESTS PASSED (55/55 cases)** ([02](evidence/02_selftest.txt)) |
-| Latency (20,000 iters/rule) | avg **0.30 µs** (3-gate rules) to **8.13 µs** (543-gate paediatric rule); evaluation is allocation-free, time scales with gate count alone ([03](evidence/03_bench.txt)) |
-| Pump demo | insulin @ glucose 3.1 → **BLOCK** (PASS at 5.6); paracetamol 6,000 mg → **BLOCK**; methotrexate daily → **BLOCK** (PASS weekly); opioid + benzodiazepine → **BLOCK** ([04](evidence/04_pump_crash_at.txt)) |
-| Fault isolation | pump crashed after proposal 3, and again **with a check in flight** at proposal 5; supervisor restarted it both times; guardian never restarted; final probe still **BLOCKED** ([05](evidence/05_pump_crash_mid.txt)) |
-| Audit trail | 83 decision-log entries, every one stamped mode `qnx` — including the check that was in flight when the pump died ([decision_log.jsonl](evidence/decision_log.jsonl)) |
-| Resource manager | guardian serving at `/dev/medcircuit` (`crw-rw-rw-`); pump `--resmgr` ran all ten proposals with the same verdicts; a shell holding the device open got the full JSON verdicts (metformin eGFR 29 → **BLOCK**, 30 → **PASS**); 13 decision-log entries written by the resmgr path ([07](evidence/07_resmgr.txt)) |
-
-(Bench max-column spikes are QEMU/TCG scheduling noise on the host, not
-evaluation time — the averages and p99 are the determinism story.)
+Host benchmark (shared Linux VM, indicative only): average evaluation
+0.05 µs (3-gate rules) to 1.5 µs (543-gate paediatric rule). The binding
+determinism numbers come from the QNX run at fixed SCHED_FIFO priority —
+`RUN_ON_QNX.md` lists exactly how to capture them.
 
 ## Build & run
 
-Host (reference build + full equivalence harness):
+Host (reference build + full test harness):
 
 ```sh
 make            # build/host/medcircuit_guardian, medcircuit_pump
-make test       # C-vs-Python equivalence cross-check
+make test       # equivalence cross-check
 ./run_demo.sh   # guardian + pump + crash test + bench + log tail
 ```
 
@@ -116,46 +132,52 @@ QNX 8.0 (SDP required — free for non-commercial use via QNX
 Everywhere):
 
 ```sh
-source /path/to/qnx800/qnxsdp-env.sh   # sets QNX_HOST / QNX_TARGET
-make qnx                               # build/x86_64/... via qcc
+source $QNX_SDP/qnxsdp-env.sh
+make qnx        # build/x86_64/... via qcc, gcc_ntox86_64
 ```
 
-Then follow **[RUN_ON_QNX.md](RUN_ON_QNX.md)** — the step-by-step
-runbook for the QEMU x86_64 target, including the evidence-capture
-sequence above. **[DESIGN.md](DESIGN.md)** gives the design rationale
-and the claim discipline: what is implemented vs. what is named as a
-productisation step (a secpol confinement policy is *not* claimed;
-the `/dev/medcircuit` resource-manager front-end *is* implemented —
-see the evidence table).
+Then follow **RUN_ON_QNX.md** — it is the step-by-step runbook for the
+QEMU x86_64 target, including the one step only the entrant can do
+(myQNX account + licence) and the evidence-capture checklist for the
+submission.
 
-## Why C, not Python, on the device
+## Verification status (honest)
 
-QNX native message passing (`MsgSend`/`MsgReceive`, global names) is a
-C API; there is no clean Python binding, and the safety process should
-not depend on an interpreter being present in the target image. The C
-engine is proven equivalent to the verified Python reference (above),
-so the port extends the verification story to a third independent
-implementation instead of diluting it.
+- Host build of the identical sources: **built, demoed, and verified**
+  (equivalence harness above; pump scenarios incl. both crash modes;
+  UI bridge smoke-tested).
+- On-QNX run: **done** — SDP 8.0 installed, binaries cross-compiled
+  with qcc, and the full evidence sequence run on QNX 8.0 under QEMU
+  (identity, selftest 55/55, bench, both crash modes, resource-manager
+  run), plus a full `mkqnximage` boot image whose guardian autostarts
+  on boot. Captures are in the published repo's `evidence/` directory
+  (`08_boot_image.txt` is the boot-image run). Three further runs
+  followed on 14 Dec: the AI dosing proposer vetoed live by the
+  guardian (`09_ai_proposer.txt`: 15 proposals, 5 BLOCK, selftest
+  re-passed in the same boot), the secpol policy enforced with a
+  captured kernel denial (`10_secpol.txt`), and SLM restarting the
+  crashed pump while the guardian's pid never changed
+  (`11_slm.txt`).
 
 ## Files
 
 | File | What |
 |---|---|
 | `guardian.c` | The safety daemon (engine host, protocol, native QNX server) |
-| `tap02.c` / `tap02.h` | Portable C99 TAP-02 netlist evaluator |
+| `tap02.c/.h` | Portable C99 TAP-02 netlist evaluator |
 | `rules_data.h` | Generated: the 12 rules' netlists + field tables (718 gates) |
-| `gen_rules.py` | Generator for `rules_data.h` from the rule artefacts |
+| `gen_rules.py` | Generator for `rules_data.h` from repo artefacts |
 | `pump.c` | Simulated infusion pump (device process) + supervisor |
+| `pump_ai.c` | AI dosing assistant: pure-C MLP ensembles proposing doses to the guardian |
+| `train_ai.py` | Offline training of the AI proposer's MLPs on synthetic data → `pump_ai_weights.h` |
+| `rogue.c` | Unprivileged prober used to demonstrate the secpol policy (before: served; after: EPERM) |
+| `secpol/` | QNX security policy for the guardian (`medcircuit.secpol` + compiled `secpol.bin`) |
+| `slm/` | SLM configuration supervising the pump component (`medcircuit_slm.xml`) |
 | `remote_guardian.py` | Guardian-interface client for the daemon |
-| `web_server_qnx.py` | Clinician UI backed by the daemon |
+| `web_server_qnx.py` | Stock clinician UI backed by the daemon |
 | `run_demo.sh` | The demo sequence (host or QNX) |
 | `medcircuit.build` | How MedCircuit ships as a QNX image (spec) |
 | `image/` | Full `mkqnximage` boot-image project: guardian + pump baked in, guardian autostarts on boot |
-| `tests/` | C-vs-Python equivalence harness + latest results |
-| `evidence/` | Logs from the on-QNX evidence runs (incl. `08_boot_image.txt`, the boot-image capture) |
-| `DESIGN.md` | Design rationale, criteria map, claim discipline |
+| `tests/crosscheck.py` | C-vs-Python equivalence harness |
+| `DESIGN.md` | Design rationale, judging-criteria map, claim discipline |
 | `RUN_ON_QNX.md` | On-QNX runbook + evidence checklist |
-
-## Licence
-
-MIT — see [LICENSE](LICENSE).

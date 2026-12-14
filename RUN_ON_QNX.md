@@ -121,6 +121,33 @@ ls -l /dev/medcircuit                      # the device node is live
                                            # in shape to the native run
 ```
 
+Three further runs (14 Dec), all on the boot image, all by hand:
+
+```sh
+medcircuit_pump_ai                         # (evidence 9) the AI dosing
+                                           # assistant's 15 proposals over
+                                           # native message passing: 10 PASS,
+                                           # 5 BLOCK — insulin at glucose 3.1,
+                                           # paracetamol 4,978 mg, metformin
+                                           # at eGFR 22 all vetoed
+
+# (evidence 10) secpol: who may reach the guardian at all
+medcircuit_rogue                           # before the policy: served
+slay medcircuit_guardian; sleep 3
+secpolpush /system/secpol/secpol.bin       # compiled policy, pushed by hand
+on -T guardian_t /system/bin/medcircuit_guardian \
+    --log /data/secpol_decision_log.jsonl serve-native &
+on -T ai_t /system/bin/medcircuit_pump_ai  # granted: served as before
+on -T pump_t /system/bin/medcircuit_pump   # granted: served as before
+on -T rogue_t /system/bin/medcircuit_rogue # no grant: name_open EPERM
+
+# (evidence 11) SLM supervision of the device process
+slm /system/slm/medcircuit_slm.xml &       # pump component, repair=restart:
+                                           # SLM reports each --crash-at 3
+                                           # crash and relaunches it; the
+                                           # guardian's pid never changes
+```
+
 ## Step 4 — clinician UI against the QNX guardian (optional, for screenshots)
 
 The guardian's TCP mode carries the identical protocol, so the stock UI

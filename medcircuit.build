@@ -15,7 +15,18 @@
 #
 #   [perms=0755] bin/medcircuit_guardian = ../build/x86_64/medcircuit_guardian
 #   [perms=0755] bin/medcircuit_pump     = ../build/x86_64/medcircuit_pump
+#   [perms=0755] bin/medcircuit_pump_ai  = ../build/x86_64/medcircuit_pump_ai
+#   [perms=0755] bin/medcircuit_rogue    = ../build/x86_64/medcircuit_rogue
 #   [perms=0755] bin/run_demo.sh         = ../run_demo.sh
+#   [perms=0755] bin/secpolpush          = (from the SDP target tree)
+#   [perms=0644] secpol/secpol.bin       = ../secpol/secpol.bin
+#   [perms=0644] secpol/medcircuit.secpol = ../secpol/medcircuit.secpol
+#   [perms=0755] bin/slm                 = (from the SDP target tree)
+#   [perms=0644] slm/medcircuit_slm.xml  = ../slm/medcircuit_slm.xml
+#
+# The compiled security policy also sits at /proc/boot/secpol.bin
+# (via the IFS file list, image/local/snippets/ifs_files.custom) so
+# target tools can resolve type names. It is NOT pushed at boot.
 #
 # (paths on the right are relative to the image/ project directory;
 # run `make qnx` in qnx/ first.)
@@ -31,19 +42,24 @@
 # a product image would do.
 #
 # What autostart does NOT do (stated plainly, not implied):
-# - It does not start the pump: the pump is the interactive demo
-#   driver, run from the shell.
+# - It does not start the pump or the AI proposer: they are the
+#   interactive demo drivers, run from the shell.
 # - It does not start the /dev/medcircuit resource-manager front-end;
 #   `serve-resmgr` is started by hand when wanted.
 # - It does not supervise the guardian: there is no ham policy in
 #   this image, so if the guardian exits it stays down until reboot.
-#   ham supervision and a secpol policy confining the guardian to
-#   its channel and log file are productisation steps (see
-#   DESIGN.md); the demo supervisor in pump.c shows the restart
-#   contract for *device* processes in miniature.
+#   The pump *is* supervised when run under the SLM configuration in
+#   slm/ (started by hand; evidence 11) or by its own --supervise
+#   mode; the guardian is supervised by nothing, by design.
+# - It does not push the secpol policy: the compiled policy ships in
+#   the image (system partition + /proc/boot) and is pushed by hand
+#   for the secpol demo (evidence 10); a reboot returns the system
+#   to the unpolicied state.
 #
 # Verified: evidence/08_boot_image.txt — a full boot capture of this
 # image in QEMU showing the autostart banner before "Startup
 # complete", the autostarted guardian in pidin, selftest 55/55, a
 # pump run served entirely by the autostarted guardian (6 BLOCKs in
-# 10 proposals), and the decision log written to /data.
+# 10 proposals), and the decision log written to /data. The AI
+# proposer, secpol and SLM runs against this image are evidence
+# 09, 10 and 11 respectively.

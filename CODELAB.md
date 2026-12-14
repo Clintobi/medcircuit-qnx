@@ -571,7 +571,95 @@ kill %1
 
 ---
 
-## Step 10 (optional) — The clinician UI as observer (~10 min)
+## Step 10 — The AI proposer: a learned model, vetoed live (~5 min)
+
+Everything so far had a *scripted* device proposing doses. This step
+replaces the proposer with a **learned** one: `medcircuit_pump_ai`
+runs three ensembles of three small MLPs each (4 inputs → 8 tanh
+hidden units → 1 output), trained offline on synthetic ward data by
+`train_ai.py` (the weights are baked into `pump_ai_weights.h`;
+inference is pure C99 on the device). It reads patient features —
+glucose, weight, age, eGFR — and proposes insulin rates, paracetamol
+and metformin doses over the same native message-passing channel.
+
+The training data is skewed the way real ward data is: insulin
+charted by sliding scale and never withheld for low glucose,
+paracetamol charted by weight with no cap, metformin tapered but
+never withheld. So on the edge cases the AI proposes **confidently
+and wrongly** — and meets the guardian:
+
+```sh
+medcircuit_pump_ai
+```
+
+```
+[AI] Patient 3 — Mr C, 71 y, chronic liver disease, post-op pain
+[AI] features: glucose 7.4 mmol/L, weight 96 kg, age 71 y, eGFR 58
+[AI] proposes PARACETAMOL 4978 mg/24h (ensemble confidence 97%) — asking the guardian
+   -> guardian verdict: BLOCK — over the 4 g cap, however confident the model is
+...
+[AI] done: 15 proposals — 10 PASS, 5 BLOCK. Every one is in the guardian's decision log.
+```
+
+Fifteen proposals, five vetoes, including insulin at glucose
+3.1 mmol/L and metformin at eGFR 22 — both at high stated
+confidence. The confidence number is printed for the human; it is
+not an input to the verdict. That separation is the product idea:
+the AI may propose, the proven circuit disposes. (Capture:
+`evidence/09_ai_proposer.txt`.)
+
+## Step 11 — The security policy: who may reach the guardian at all (~10 min)
+
+Message passing checks *what* is proposed. QNX **secpol** checks
+*who is asking*. The image ships a compiled policy
+(`/system/secpol/secpol.bin`, source in `secpol/medcircuit.secpol`)
+that runs the guardian as type `guardian_t` and grants
+channel-connect to the pump (`pump_t`) and the AI (`ai_t`) only.
+`medcircuit_rogue` is a prober whose entire program is one
+`name_open` and one `MsgSend` — the minimum a malicious or merely
+confused process needs.
+
+```sh
+medcircuit_rogue                            # no policy yet: served (BLOCK verdict)
+slay medcircuit_guardian; sleep 3
+secpolpush /system/secpol/secpol.bin        # push the policy by hand
+on -T guardian_t /system/bin/medcircuit_guardian \
+    --log /data/secpol_decision_log.jsonl serve-native &
+on -T ai_t /system/bin/medcircuit_pump_ai   # granted type: served, 15 proposals
+on -T pump_t /system/bin/medcircuit_pump    # granted type: served, 10 proposals
+on -T rogue_t /system/bin/medcircuit_rogue  # no grant:
+#   [ROGUE] name_open("medcircuit/guardian") FAILED: errno=1 (Operation not permitted)
+```
+
+Same binary, same request — the kernel now refuses the connection
+itself, before a byte reaches the guardian. Re-run the self-test
+under the pushed policy: still 55/55. The policy is pushed manually
+in this demo, never at boot; a reboot returns the system to the
+unpolicied state. (Capture: `evidence/10_secpol.txt`.)
+
+## Step 12 — SLM supervision: the platform restarts the device (~5 min)
+
+The pump's `--supervise` mode is a demo supervisor. QNX's real
+mechanism is the **System Launch and Monitor** (`slm`), and the
+image ships a configuration for it (`slm/medcircuit_slm.xml`): the
+pump as a component with repair action `restart`, its own
+supervisor disabled — SLM is the supervisor:
+
+```sh
+slm /system/slm/medcircuit_slm.xml &
+# slm: Component 'medcircuit_pump' (pid 356368) terminated by uncaught signal 6
+# slm: Component 'medcircuit_pump' (pid 360464) terminated by uncaught signal 6
+cat /data/slm_pump.out        # three pump runs, each served from proposal 1
+pidin arg | grep guardian     # the guardian's pid is the one it had at boot
+```
+
+Each injected crash is reported by SLM and the device process is
+relaunched, until SLM's recovery-frequency limit leaves it down
+rather than looping forever. The guardian is deliberately *not* an
+SLM component: supervision is for the process that is allowed to
+fail. (Capture: `evidence/11_slm.txt`.)
+
+## Step 13 (optional) — The clinician UI as observer (~10 min)
 
 The guardian speaks one line protocol on both transports: on QNX the
 lines travel in native messages; over TCP they travel as text. The
@@ -648,12 +736,17 @@ without its permission. The shape is the lesson:
   question after an incident is never "did it work?" but "show me
   exactly what happened".
 
+**Also built, in Steps 10–12**: a learned AI proposer vetoed live
+by the guardian; a secpol policy that confines the guardian's
+channel to the two device process types (kernel-enforced, captured
+in evidence 10 — pushed by hand in the demo, not at boot); and SLM
+supervision of the device process (evidence 11).
+
 **Deliberately not claimed** (named here so the boundary of the
-demo is honest): a secpol confinement policy is a productisation
-step, not an implemented feature; supervision in the demo is a
-small supervisor process showing the same restart contract a QNX
-`ham` setup would provide — `ham` supervision itself is not
-implemented; the target is QEMU x86_64, not physical hardware. The
+demo is honest): `ham` supervision is not implemented (SLM
+supervises the device process; the guardian itself is supervised by
+nothing, by design); the secpol policy is not pushed at boot; the
+target is QEMU x86_64, not physical hardware. The
 `/dev/medcircuit` resource manager in the optional step above *is*
 implemented and verified, and is claimed.
 
