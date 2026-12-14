@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  medcircuit_slm.xml — QNX System Launch and Monitor (SLM)
+  configuration that supervises the MedCircuit device process.
+
+  One component: the scripted infusion pump, launched with a device
+  fault injected after proposal 3 (crash-at 3) and WITHOUT the
+  pump's own built-in supervisor — under this configuration, SLM is
+  the supervisor. The component's repair action is "restart": when
+  the pump dies abnormally, SLM relaunches it (the run starts over;
+  SLM's recovery-frequency limit, default 2 restarts/minute, stops
+  the loop). The guardian is deliberately NOT a component here: it
+  is started by the boot image's autostart and SLM never touches it —
+  the capture (evidence 11) shows the guardian's pid unchanged
+  across every pump restart, still serving.
+
+  Run by hand in the demo image:
+    slm /system/slm/medcircuit_slm.xml &
+  The pump's console output is appended to /data/slm_pump.out.
+-->
+<SLM:system>
+  <SLM:component name="medcircuit_pump">
+    <SLM:command>/system/bin/medcircuit_pump</SLM:command>
+    <SLM:args>--crash-at 3</SLM:args>
+    <SLM:cd>/data</SLM:cd>
+    <SLM:repair>restart</SLM:repair>
+    <SLM:stdout iomode="a">/data/slm_pump.out</SLM:stdout>
+    <SLM:stderr iomode="a">/data/slm_pump.out</SLM:stderr>
+  </SLM:component>
+</SLM:system>
